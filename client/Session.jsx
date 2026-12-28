@@ -125,22 +125,30 @@ function ResponseDetails({ turn, sessionUsage }) {
   </details>;
 }
 
+// Codex thread/status/changed carries { type, activeFlags } instead of a string.
+// Keep the full object in the event body and only render text in the summary.
+function eventStatusLabel(status) {
+  if (typeof status === 'string') return status;
+  return typeof status?.type === 'string' ? status.type : '';
+}
+
 function EventDetails({ event }) {
   const [open, setOpen] = useState(false);
   const data = event.data || {};
+  const status = eventStatusLabel(data.status);
   const webSearch = event.type === 'tool' && /^web[ _-]?search$/i.test(data.name);
   const labels = {
     tool: webSearch ? 'Web search' : data.name || 'Tool call',
     activity: data.name || 'Agent activity',
     provider: 'Raw provider event',
-    status: `Session ${data.status || data.to || 'status changed'}`,
+    status: `Session ${status || eventStatusLabel(data.to) || 'status changed'}`,
     error: 'Error details',
     input_response: 'Your response',
     input_request: data.title || 'Input requested',
     usage: 'Turn usage',
   };
   const Icon = webSearch ? Globe : event.type === 'tool' ? Terminal : event.type === 'activity' ? GitBranch : Code2;
-  const state = event.type === 'usage' ? formatUsage(data) : event.type !== 'status' && typeof data.status === 'string' && data.status;
+  const state = event.type === 'usage' ? formatUsage(data) : event.type !== 'status' && status;
   return <details className={`event-row event-${event.type}`} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>
       <ChevronRight size={13} /><Icon size={14} />

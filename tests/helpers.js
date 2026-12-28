@@ -10,6 +10,7 @@ export function fakeProviders() {
     async inspect() { return { id, name: this.name, installed: true, version: '1.0.0', latestVersion: '1.1.0', updateAvailable: true, models: [{ id: 'test-model', name: 'Test Model', efforts: ['low', 'high'], defaultEffort: 'low', isDefault: true }], quota: { supported: true, windows: [{ name: '5 hours', usedPercent: 23 }] } }; },
     async run(ctx) {
       ctx.setProviderSessionId(ctx.session.providerSessionId || `test-${ctx.session.id}`);
+      if (id === 'codex') ctx.emit('provider', { name: 'thread/status/changed', status: { type: 'active', activeFlags: [] } });
       ctx.emit('activity', { name: 'Background worker', status: 'running', text: 'Inspecting the project' });
       if (ctx.prompt.includes('fail')) throw new Error('Simulated provider failure');
       if (ctx.prompt.includes('wait')) await new Promise((resolve, reject) => {

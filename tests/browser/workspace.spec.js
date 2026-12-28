@@ -97,6 +97,31 @@ test('response details stay grouped by prompt through approval, follow-up and re
   expect(await page.locator('.transcript-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
+test('Codex session links and response details render structured thread status', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await login(page);
+  const [project] = await (await page.request.get('/api/projects')).json();
+  const response = await page.request.post('/api/sessions', {
+    data: { projectId: project.id, provider: 'codex', prompt: 'Check the project' },
+  });
+  expect(response.ok()).toBeTruthy();
+  const session = await response.json();
+
+  await page.goto(`/#/sessions/${session.id}`);
+  const reply = page.locator('.message-assistant');
+  await expect(reply).toContainText('Reply: Check the project');
+  await page.reload();
+  await expect(reply).toContainText('Reply: Check the project');
+  await page.locator('summary').filter({ hasText: 'Response details' }).click();
+  const event = page.locator('.event-provider');
+  await expect(event.locator('.event-state')).toHaveText('active');
+  await event.locator('summary').click();
+  await expect(event.locator('pre')).toContainText('"activeFlags": []');
+  await expect(reply).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('program job creation, execution, output and pause; real project file preview', async ({ page }) => {
   await login(page);
   await page.getByRole('link', { name: 'Browser project', exact: true }).click();
