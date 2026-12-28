@@ -40,9 +40,9 @@ The final automated command output is retained in [VALIDATION.md](VALIDATION.md)
 
 ## Conversation response details
 
-On **2026-12-28**, an isolated copy passed all 46 tests with `npm test` and built with `npm run build`. The four Playwright scenarios passed on port **3101** with a temporary configuration, a separate test data directory and controlled providers. The response details scenario covers keyboard expansion, nested search results, approval during an active turn, usage after the reply, separate follow-up prompts, and collapsed history after reload.
+On **2026-12-28**, the chronological grouping update passed all 48 tests with `npm test` and built with `npm run build` in an isolated copy. All five Playwright scenarios passed on port **3101** with a temporary configuration, a separate test data directory and controlled providers. The response details scenario checks that activity before, between and after replies expands independently. It also checks keyboard expansion, nested search results, approval while a group is open, follow-up prompts and collapsed history after reload.
 
-Additional Chromium checks covered collapsed and expanded views at 320, 390, 768, 1024 and 1440 pixels with no horizontal page or transcript overflow. A synthetic turn with 556 events spanning two API pages displayed one bar. These checks used no live provider calls.
+Additional Chromium checks covered collapsed and expanded views at 320, 390, 768, 1024 and 1440 pixels with no horizontal page or transcript overflow. A synthetic run of 550 consecutive events spanning two API pages stayed in one bar between the same two assistant messages after reload. These checks used no live provider calls.
 
 ## Live provider acceptance
 

@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Copy, FileText, Folder,
 import { activeStatuses, api, formatBytes, formatDate, navigate } from './api.js';
 import { Button, ConfirmDialog, Empty, ErrorNotice, Field, IconButton, Loading, Modal, ModelControls, ProviderIcon, Status } from './ui.jsx';
 import { useWorkspace } from './App.jsx';
-import { buildTurns } from './transcript.js';
+import { buildTranscript } from './transcript.js';
 
 const draftKey = id => `orion-draft-${id}`;
 const readDraft = id => { try { return localStorage.getItem(draftKey(id)) || ''; } catch { return ''; } };
@@ -65,7 +65,8 @@ export default function SessionPage({ id }) {
   }, [id]);
   useEffect(() => { fetchSessionRef.current?.(); }, [version]);
   useEffect(() => { if (nearBottom.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [events, session?.pendingInput]);
-  const turns = useMemo(() => buildTurns(events), [events]);
+  const transcript = useMemo(() => buildTranscript(events), [events]);
+  const latestGroup = transcript.findLast(row => row.type === 'details');
   async function saveSettings(value) { try { setError(''); const updated = await api(`/sessions/${id}`, { method: 'PATCH', body: { model: value.model, effort: value.effort, permissionMode: value.permissionMode } }); setSession(updated); refresh(); } catch (e) { setError(e.message); } }
   async function stop() { setBusy(true); try { await api(`/sessions/${id}/stop`, { method: 'POST' }); refresh(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   if (loading) return <Loading label="Opening session…" />;
@@ -76,12 +77,11 @@ export default function SessionPage({ id }) {
     <div className="session-error"><ErrorNotice message={error || session.error} onRetry={error ? refresh : undefined} /></div>
     <div className="transcript-scroll" ref={scrollRef} onScroll={e => { const element = e.currentTarget; nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 140; }}><div className="transcript">
       <div className="conversation-start"><span />{formatDate(session.createdAt, true)}<span /></div>
-      {!turns.length && <Empty icon={MessageSquare} title="An open space for your next idea" description={`Ask ${session.provider === 'claude' ? 'Claude Code' : 'Codex'} to explore the project, make a change, or help you think it through.`} />}
-      {turns.map((turn, index) => <React.Fragment key={turn.key}>
-        {turn.prompt && <Message data={turn.prompt} />}
-        {turn.details.length > 0 && <ResponseDetails turn={turn} sessionUsage={index === turns.length - 1 ? session.usage : null} />}
-        {turn.messages.map(message => <Message key={message.key} data={message.data} streaming={message.streaming} provider={session.provider} />)}
-      </React.Fragment>)}
+      {!transcript.length && <Empty icon={MessageSquare} title="An open space for your next idea" description={`Ask ${session.provider === 'claude' ? 'Claude Code' : 'Codex'} to explore the project, make a change, or help you think it through.`} />}
+      {transcript.map(row => row.type === 'message'
+        ? <Message key={row.id} data={row.data} streaming={row.streaming} provider={session.provider} />
+        : <ResponseDetails key={row.id} group={row} sessionUsage={row === latestGroup ? session.usage : null} />
+      )}
       {session.status === 'running' && <div className="agent-working" role="status"><span className="working-dots"><i /><i /><i /></span><span>{session.provider === 'claude' ? 'Claude' : 'Codex'} is working</span></div>}
       {session.pendingInput && <InputCard key={session.pendingInput.id} sessionId={id} request={session.pendingInput} onDone={refresh} />}
       {session.status === 'interrupted' && <div className="inline-info">This turn was interrupted. Send a message to continue the conversation.</div>}
@@ -105,20 +105,20 @@ function formatUsage(usage) {
   return parts.join(' · ');
 }
 
-function ResponseDetails({ turn, sessionUsage }) {
+function ResponseDetails({ group, sessionUsage }) {
   const [open, setOpen] = useState(false);
-  const count = turn.details.length;
+  const count = group.events.length;
   const total = formatUsage(sessionUsage);
   return <details className="event-details" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>
       <ChevronRight size={15} />
       Response details
       <span className="event-count">{count} {count === 1 ? 'event' : 'events'}</span>
-      {['failed', 'cancelled', 'interrupted'].includes(turn.status) && <Status status={turn.status} />}
+      {['failed', 'cancelled', 'interrupted'].includes(group.status) && <Status status={group.status} />}
     </summary>
     {open && <>
       <div className="event-list">
-        {turn.details.map(event => <EventDetails key={event.id} event={event} />)}
+        {group.events.map(event => <EventDetails key={event.id} event={event} />)}
       </div>
       {total && <div className="session-usage">Session total <span>{total}</span></div>}
     </>}

@@ -45,53 +45,70 @@ test('session choices, two browsers, attachments, settings and cancellation', as
   expect(errors).toEqual([]);
 });
 
-test('response details stay grouped by prompt through approval, follow-up and reload', async ({ page }) => {
+test('response details stay between the right messages through approval, follow-up and reload', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: 'New session' }).first().click();
   await page.getByLabel('Your prompt', { exact: true }).fill('Run a search and ask permission');
   await page.getByRole('button', { name: 'Create session', exact: true }).click();
 
   const approval = page.getByRole('region', { name: 'Approval request' });
-  const bars = page.locator('summary').filter({ hasText: 'Response details' });
-  const first = bars.first();
+  const rows = page.locator('.transcript > :is(.message, .event-details)');
+  const bars = page.locator('.event-details > summary');
+  const searchBar = bars.nth(1);
   const search = page.getByText('Web search', { exact: true });
   await expect(approval).toBeVisible();
-  await expect(page.getByText('I’ll check the documentation.')).toBeVisible();
-  await expect(bars).toHaveCount(1);
+  await expect(rows).toContainText([
+    'Run a search and ask permission', 'Response details', 'I’ll check the documentation.', 'Response details',
+  ]);
+  await expect(bars).toHaveCount(2);
   await expect(search).toBeHidden();
-  await first.press('Enter');
+  await bars.first().press('Enter');
   await expect(page.getByText('Background worker')).toBeVisible();
+  await expect(search).toBeHidden();
+  await searchBar.click();
   await expect(page.getByText('Raw provider event')).toBeVisible();
   await expect(page.getByText('Guide found')).toBeHidden();
   await search.click();
+  await bars.first().click();
   await expect(page.getByText('Guide found')).toBeVisible();
 
   await approval.getByRole('button', { name: 'Allow' }).click();
-  await expect(page.locator('.message-assistant').last()).toContainText('Reply:');
-  await expect(bars).toHaveCount(1);
+  const firstTurn = [
+    'Run a search and ask permission', 'Response details', 'I’ll check the documentation.',
+    'Response details', 'Reply:', 'Response details',
+  ];
+  await expect(rows).toContainText(firstTurn);
+  await expect(bars).toHaveCount(3);
   await expect(page.getByText('Guide found')).toBeVisible();
+  await expect(page.getByText('Read', { exact: true })).toBeVisible();
+  await expect(page.getByText('Turn usage')).toBeHidden();
+  await searchBar.click();
+  await expect(page.getByText('Guide found')).toBeHidden();
+  await bars.last().click();
   await page.getByText('Turn usage').click();
   await expect(page.getByText(/"inputTokens": 17/)).toBeVisible();
-  await first.click();
-  await expect(page.getByText('Guide found')).toBeHidden();
+  await bars.last().click();
   await expect(page.getByText(/26 tokens/)).toHaveCount(0);
   await expect(page.locator('.message-assistant')).toHaveCount(2);
 
   await page.getByLabel('Message', { exact: true }).fill('Follow up');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.locator('.message-assistant').last()).toContainText('Reply: Follow up');
-  await expect(bars).toHaveCount(2);
+  const sequence = [...firstTurn, 'Follow up', 'Response details', 'Reply: Follow up', 'Response details'];
+  await expect(rows).toContainText(sequence);
+  await expect(bars).toHaveCount(5);
   await expect(page.getByText('Turn usage')).toBeHidden();
   await bars.last().click();
-  await expect(page.getByText('Read', { exact: true })).toBeVisible();
+  await expect(page.getByText('Read', { exact: true })).toBeHidden();
+  await expect(page.getByText('Turn usage')).toBeVisible();
   await expect(page.getByText(/Session total/)).toContainText('52 tokens');
   await expect(search).toBeHidden();
 
   await page.reload();
-  await expect(bars).toHaveCount(2);
+  await expect(rows).toContainText(sequence);
+  await expect(page.locator('.event-details[open]')).toHaveCount(0);
   await expect(page.getByText('Turn usage')).toBeHidden();
   await page.setViewportSize({ width: 320, height: 720 });
-  await first.click();
+  await searchBar.click();
   await search.click();
   await expect(page.getByText('Guide found')).toBeVisible();
   expect(await page.locator('.transcript-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -113,7 +130,7 @@ test('Codex session links and response details render structured thread status',
   await expect(reply).toContainText('Reply: Check the project');
   await page.reload();
   await expect(reply).toContainText('Reply: Check the project');
-  await page.locator('summary').filter({ hasText: 'Response details' }).click();
+  await page.locator('.event-details > summary').first().click();
   const event = page.locator('.event-provider');
   await expect(event.locator('.event-state')).toHaveText('active');
   await event.locator('summary').click();

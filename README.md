@@ -33,7 +33,7 @@ Set `ORION_TEST_HOST=0.0.0.0` to try the test workspace from other LAN devices. 
 ## Workspace scope
 
 - Create projects and fresh Claude/Codex sessions. Read replies and answer questions or approval requests as they arrive.
-- Expand **Response details** above a reply to inspect tool calls, web searches, provider events, and token usage for that prompt. Each bar starts collapsed. The latest bar also shows the session total when available.
+- Expand **Response details** to inspect tool calls, web searches, provider events, and usage updates where they occurred in the conversation. Each group of consecutive events has its own bar, collapsed by default. The latest bar also shows the session total when available.
 - Resume only sessions created through Orion, using stored provider session identifiers.
 - Browse project directories lazily, preview text files, and attach files to messages.
 - View sessions by status, switch theme, and control notification sound.
