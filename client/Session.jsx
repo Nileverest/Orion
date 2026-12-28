@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, Code2, Copy, File, FileText, Folder, GitBranch, Loader2, MessageSquare, Paperclip, Pencil, Plus, Send, Settings2, Shield, Square, Terminal, Trash2, User, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Copy, FileText, Folder, GitBranch, Globe, Loader2, MessageSquare, Paperclip, Pencil, Plus, Settings2, Shield, Square, Terminal, Trash2, User, X } from 'lucide-react';
 import { activeStatuses, api, formatBytes, formatDate, navigate } from './api.js';
 import { Button, ConfirmDialog, Empty, ErrorNotice, Field, IconButton, Loading, Modal, ModelControls, ProviderIcon, Status } from './ui.jsx';
 import { useWorkspace } from './App.jsx';
+import { buildTurns } from './transcript.js';
 
 const draftKey = id => `orion-draft-${id}`;
 const readDraft = id => { try { return localStorage.getItem(draftKey(id)) || ''; } catch { return ''; } };
@@ -64,7 +65,7 @@ export default function SessionPage({ id }) {
   }, [id]);
   useEffect(() => { fetchSessionRef.current?.(); }, [version]);
   useEffect(() => { if (nearBottom.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [events, session?.pendingInput]);
-  const timeline = useMemo(() => buildTimeline(events), [events]);
+  const turns = useMemo(() => buildTurns(events), [events]);
   async function saveSettings(value) { try { setError(''); const updated = await api(`/sessions/${id}`, { method: 'PATCH', body: { model: value.model, effort: value.effort, permissionMode: value.permissionMode } }); setSession(updated); refresh(); } catch (e) { setError(e.message); } }
   async function stop() { setBusy(true); try { await api(`/sessions/${id}/stop`, { method: 'POST' }); refresh(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   if (loading) return <Loading label="Opening session…" />;
@@ -75,32 +76,19 @@ export default function SessionPage({ id }) {
     <div className="session-error"><ErrorNotice message={error || session.error} onRetry={error ? refresh : undefined} /></div>
     <div className="transcript-scroll" ref={scrollRef} onScroll={e => { const element = e.currentTarget; nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 140; }}><div className="transcript">
       <div className="conversation-start"><span />{formatDate(session.createdAt, true)}<span /></div>
-      {!timeline.length && <Empty icon={MessageSquare} title="An open space for your next idea" description={`Ask ${session.provider === 'claude' ? 'Claude Code' : 'Codex'} to explore the project, make a change, or help you think it through.`} />}
-      {timeline.map(item => item.kind === 'message' ? <Message key={item.key} data={item.data} streaming={item.streaming} provider={session.provider} /> : <EventDetails key={item.key} event={item.event} />)}
+      {!turns.length && <Empty icon={MessageSquare} title="An open space for your next idea" description={`Ask ${session.provider === 'claude' ? 'Claude Code' : 'Codex'} to explore the project, make a change, or help you think it through.`} />}
+      {turns.map((turn, index) => <React.Fragment key={turn.key}>
+        {turn.prompt && <Message data={turn.prompt} />}
+        {turn.details.length > 0 && <ResponseDetails turn={turn} sessionUsage={index === turns.length - 1 ? session.usage : null} />}
+        {turn.messages.map(message => <Message key={message.key} data={message.data} streaming={message.streaming} provider={session.provider} />)}
+      </React.Fragment>)}
       {session.status === 'running' && <div className="agent-working" role="status"><span className="working-dots"><i /><i /><i /></span><span>{session.provider === 'claude' ? 'Claude' : 'Codex'} is working</span></div>}
       {session.pendingInput && <InputCard key={session.pendingInput.id} sessionId={id} request={session.pendingInput} onDone={refresh} />}
       {session.status === 'interrupted' && <div className="inline-info">This turn was interrupted. Send a message to continue the conversation.</div>}
     </div></div>
-    <div className="composer-area"><Composer id={id} disabled={isActive} status={session.status} onSent={() => { nearBottom.current = true; refresh(); }} onStop={stop} stopping={busy} /><div className="composer-footer"><span><Shield size={11} />{session.permissionMode === 'bypass' ? 'Approvals bypassed' : 'Approval required for protected actions'}</span><span>{(session.usage?.inputTokens || 0) + (session.usage?.outputTokens || 0) > 0 ? `${((session.usage.inputTokens || 0) + (session.usage.outputTokens || 0)).toLocaleString()} tokens` : 'Runs in your project folder'}{session.usage?.costUsd > 0 && ` · $${session.usage.costUsd.toFixed(3)}`}</span></div></div>
+    <div className="composer-area"><Composer id={id} disabled={isActive} status={session.status} onSent={() => { nearBottom.current = true; refresh(); }} onStop={stop} stopping={busy} /><div className="composer-footer"><span><Shield size={11} />{session.permissionMode === 'bypass' ? 'Approvals bypassed' : 'Approval required for protected actions'}</span><span>Runs in your project folder</span></div></div>
     {deleting && <ConfirmDialog title="Delete this session?" description="The conversation and its attachments will be removed from Orion." onClose={() => setDeleting(false)} onConfirm={async () => { await api(`/sessions/${id}`, { method: 'DELETE' }); refresh(); navigate(project ? `/projects/${project.id}` : '/'); }} />}
   </div>;
-}
-
-function buildTimeline(events) {
-  const timeline = []; let streamingItem = null;
-  for (const event of events) {
-    const data = event.data || {};
-    if (event.type === 'delta') {
-      if (!streamingItem) { streamingItem = { key: `stream-${event.id}`, kind: 'message', data: { role: 'assistant', text: '' }, streaming: true }; timeline.push(streamingItem); }
-      streamingItem.data.text += data.text || '';
-    } else if (event.type === 'message') {
-      if (data.role === 'assistant' && streamingItem) { const index = timeline.indexOf(streamingItem); if (index >= 0) timeline.splice(index, 1); }
-      streamingItem = null; timeline.push({ key: event.id, kind: 'message', data });
-    } else if (event.type !== 'input_response') {
-      timeline.push({ key: event.id, kind: 'event', event });
-    } else if (event.type === 'input_response') timeline.push({ key: event.id, kind: 'event', event });
-  }
-  return timeline;
 }
 
 function Message({ data, streaming, provider }) {
@@ -109,11 +97,64 @@ function Message({ data, streaming, provider }) {
   return <article className={`message message-${isUser ? 'user' : 'assistant'}`}><div className={`message-avatar ${isUser ? '' : `tile-${provider}`}`}>{isUser ? <User size={16} /> : <ProviderIcon id={provider} size={20} />}</div><div className="message-content"><div className="message-heading"><strong>{isUser ? 'You' : provider === 'claude' ? 'Claude Code' : 'Codex'}</strong>{streaming && <span>Writing…</span>}<IconButton label="Copy message" icon={Copy} onClick={async () => { try { await navigator.clipboard.writeText(data.text || ''); notify('Message copied'); } catch { notify('Your browser could not copy this message'); } }} /></div><div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{data.text || ''}</ReactMarkdown></div>{data.attachments?.length > 0 && <div className="message-attachments">{data.attachments.map((attachment, i) => <a key={attachment.id || i} href={`/api/attachments/${attachment.id}`} target="_blank" rel="noreferrer"><FileText size={15} />{attachment.name || 'Attachment'}<span>{attachment.size ? formatBytes(attachment.size) : ''}</span></a>)}</div>}</div></article>;
 }
 
+function formatUsage(usage) {
+  const tokens = (usage?.inputTokens || 0) + (usage?.outputTokens || 0);
+  const parts = [];
+  if (tokens > 0) parts.push(`${tokens.toLocaleString()} ${tokens === 1 ? 'token' : 'tokens'}`);
+  if (usage?.costUsd > 0) parts.push(`$${usage.costUsd.toFixed(3)}`);
+  return parts.join(' · ');
+}
+
+function ResponseDetails({ turn, sessionUsage }) {
+  const [open, setOpen] = useState(false);
+  const count = turn.details.length;
+  const total = formatUsage(sessionUsage);
+  return <details className="event-details" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>
+      <ChevronRight size={15} />
+      Response details
+      <span className="event-count">{count} {count === 1 ? 'event' : 'events'}</span>
+      {['failed', 'cancelled', 'interrupted'].includes(turn.status) && <Status status={turn.status} />}
+    </summary>
+    {open && <>
+      <div className="event-list">
+        {turn.details.map(event => <EventDetails key={event.id} event={event} />)}
+      </div>
+      {total && <div className="session-usage">Session total <span>{total}</span></div>}
+    </>}
+  </details>;
+}
+
 function EventDetails({ event }) {
+  const [open, setOpen] = useState(false);
   const data = event.data || {};
-  const label = event.type === 'tool' ? data.name || 'Tool call' : event.type === 'activity' ? data.name || 'Agent activity' : event.type === 'provider' ? 'Raw provider event' : event.type === 'status' ? `Session ${data.status || data.to || 'status changed'}` : event.type === 'error' ? 'Error details' : event.type === 'input_response' ? 'Your response' : event.type === 'input_request' ? data.title || 'Input requested' : event.type === 'usage' ? 'Turn usage' : event.type;
-  const Icon = event.type === 'tool' ? Terminal : event.type === 'activity' ? GitBranch : Code2;
-  return <details className={`event-details event-${event.type}`}><summary><ChevronRight size={13} /><Icon size={14} /><span>{label}</span>{data.status && event.type !== 'status' && <span className="event-state">{data.status}</span>}{data.parentId && <span className="event-state">subagent</span>}</summary><div className="event-body">{data.text && <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{String(data.text)}</ReactMarkdown></div>}{data.input !== undefined && <><div className="code-label">Input</div><pre>{typeof data.input === 'string' ? data.input : JSON.stringify(data.input, null, 2)}</pre></>}{data.output !== undefined && <><div className="code-label">Output</div><pre>{typeof data.output === 'string' ? data.output : JSON.stringify(data.output, null, 2)}</pre></>}{!data.text && data.input === undefined && data.output === undefined && <pre>{JSON.stringify(data, null, 2)}</pre>}</div></details>;
+  const webSearch = event.type === 'tool' && /^web[ _-]?search$/i.test(data.name);
+  const labels = {
+    tool: webSearch ? 'Web search' : data.name || 'Tool call',
+    activity: data.name || 'Agent activity',
+    provider: 'Raw provider event',
+    status: `Session ${data.status || data.to || 'status changed'}`,
+    error: 'Error details',
+    input_response: 'Your response',
+    input_request: data.title || 'Input requested',
+    usage: 'Turn usage',
+  };
+  const Icon = webSearch ? Globe : event.type === 'tool' ? Terminal : event.type === 'activity' ? GitBranch : Code2;
+  const state = event.type === 'usage' ? formatUsage(data) : event.type !== 'status' && typeof data.status === 'string' && data.status;
+  return <details className={`event-row event-${event.type}`} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>
+      <ChevronRight size={13} /><Icon size={14} />
+      <span>{labels[event.type] || event.type}</span>
+      {state && <span className="event-state">{state}</span>}
+      {data.parentId && <span className="event-state">subagent</span>}
+    </summary>
+    {open && <div className="event-body">
+      {data.text && <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{String(data.text)}</ReactMarkdown></div>}
+      {data.input !== undefined && <><div className="code-label">Input</div><pre>{typeof data.input === 'string' ? data.input : JSON.stringify(data.input, null, 2)}</pre></>}
+      {data.output !== undefined && <><div className="code-label">Output</div><pre>{typeof data.output === 'string' ? data.output : JSON.stringify(data.output, null, 2)}</pre></>}
+      {!data.text && data.input === undefined && data.output === undefined && <pre>{JSON.stringify(data, null, 2)}</pre>}
+    </div>}
+  </details>;
 }
 
 function Composer({ id, disabled, status, onSent, onStop, stopping }) {

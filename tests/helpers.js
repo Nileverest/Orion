@@ -16,6 +16,11 @@ export function fakeProviders() {
         if (ctx.signal.aborted) return reject(new Error('Aborted'));
         ctx.signal.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
       });
+      if (ctx.prompt.includes('search')) {
+        ctx.emit('message', { role: 'assistant', text: 'I’ll check the documentation.' });
+        ctx.emit('tool', { name: 'webSearch', status: 'completed', input: { query: 'Orion guide' }, output: 'Guide found' });
+        ctx.emit('provider', { name: 'search-complete' });
+      }
       let answer;
       if (ctx.prompt.includes('question')) answer = await ctx.requestInput({ kind: 'question', title: 'Choose a color', questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }], multiSelect: false }] });
       if (ctx.prompt.includes('permission')) answer = await ctx.requestInput({ kind: 'permission', title: 'Allow command?', toolName: 'Bash', input: { command: 'pwd' } });

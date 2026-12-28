@@ -38,6 +38,12 @@ Screenshots and traces are saved under ignored `test-results/`; traces are retai
 
 The final automated command output is retained in [VALIDATION.md](VALIDATION.md). A separate browser login to the actual systemd-hosted instance also passed and displayed both real provider catalogs and quotas; its local screenshot is `test-results/host-dashboard.png`.
 
+## Conversation response details
+
+On **2026-12-28**, an isolated copy passed all 46 tests with `npm test` and built with `npm run build`. The four Playwright scenarios passed on port **3101** with a temporary configuration, a separate test data directory and controlled providers. The response details scenario covers keyboard expansion, nested search results, approval during an active turn, usage after the reply, separate follow-up prompts, and collapsed history after reload.
+
+Additional Chromium checks covered collapsed and expanded views at 320, 390, 768, 1024 and 1440 pixels with no horizontal page or transcript overflow. A synthetic turn with 556 events spanning two API pages displayed one bar. These checks used no live provider calls.
+
 ## Live provider acceptance
 
 Start the real test service, then run:
