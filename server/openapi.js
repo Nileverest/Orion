@@ -31,7 +31,7 @@ paths['/sessions'].get.parameters.push({ in: 'query', name: 'projectId', schema:
 endpoint('/sessions', 'post', 'Create a session; optional prompt starts it', jsonBody({ projectId: uuid, provider: string, title: string, ...settings, prompt: string }, ['projectId', 'provider']), '201');
 endpoint('/sessions/{id}', 'get', 'Session state, usage, pending question and provider resume ID');
 endpoint('/sessions/{id}', 'patch', 'Rename or change model/effort/permissions for the next idle turn', jsonBody({ title: string, ...settings }));
-endpoint('/sessions/{id}', 'delete', 'Delete an inactive Orion session and uploaded files');
+endpoint('/sessions/{id}', 'delete', 'Delete inactive session records, events and attachment metadata, keeping all files on disk');
 endpoint('/sessions/{id}/events', 'get', 'Replay durable ordered transcript events');
 paths['/sessions/{id}/events'].get.parameters.push(...['after', 'limit'].map(name => ({ in: 'query', name, schema: { type: 'integer', minimum: 0, ...(name === 'limit' ? { maximum: 1000, default: 500 } : { default: 0 }) } })));
 endpoint('/sessions/{id}/messages', 'post', 'Start another turn; returns immediately', jsonBody({ text: string, attachmentIds: { type: 'array', items: uuid, maxItems: 10 } }, ['text']), '202');

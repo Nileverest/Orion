@@ -139,9 +139,13 @@ test('agent jobs expose needs-input and keep transcript/results, scheduler advan
   assert.equal(f.runtime.store.all('runs').length, 1);
   await waitFor(() => f.runtime.store.get('runs', run.id).status === 'needs_input');
   const session = f.runtime.store.get('sessions', f.runtime.store.get('runs', run.id).sessionId);
+  assert.equal((await f.request(`/sessions/${session.id}`, undefined, 'DELETE')).status, 409);
   await f.request(`/sessions/${session.id}/input`, { requestId: session.pendingInput.id, answers: { color: 'Green' } });
   await waitFor(() => f.runtime.store.get('runs', run.id).status === 'finished');
-  assert.match(f.runtime.store.get('runs', run.id).output, /Green/);
+  const completed = f.runtime.store.get('runs', run.id);
+  assert.match(completed.output, /Green/);
+  assert.equal((await f.request(`/sessions/${session.id}`, undefined, 'DELETE')).status, 200);
+  assert.deepEqual(f.runtime.store.get('runs', run.id), { ...completed, sessionId: null });
   assert.equal(f.runtime.store.get('jobs', job.id).nextRunAt, '2030-01-01T12:02:00.000Z');
 });
 
@@ -188,23 +192,65 @@ test('file previews reject FIFOs without blocking', { skip: process.platform ===
   assert.equal(response.status, 400);
 });
 
-test('session deletion blocks a concurrent turn during asynchronous attachment cleanup', async t => {
+test('deleting a session removes its database records but preserves files and other sessions', async t => {
   const f = await fixture(); t.after(f.close);
+  const { store } = f.runtime;
   const project = (await f.request('/projects', { path: f.projectDir })).data;
-  const session = (await f.request('/sessions', { projectId: project.id, provider: 'claude' })).data;
-  const form = new FormData(); form.append('files', new Blob(['cleanup']), 'cleanup.txt');
-  await fetch(`${f.base}/api/sessions/${session.id}/attachments`, { method: 'POST', headers: { 'X-API-Key': f.config.apiKey }, body: form });
-  const original = fs.rm;
-  let unblock, entered = false;
-  const pause = new Promise(resolve => { unblock = resolve; });
-  fs.rm = async (...args) => { if (args[0].includes('/uploads/')) { entered = true; await pause; } return original(...args); };
-  try {
-    const deletion = f.request(`/sessions/${session.id}`, undefined, 'DELETE');
-    await waitFor(() => entered);
-    assert.equal((await f.request(`/sessions/${session.id}/messages`, { text: 'wait' })).status, 409);
-    unblock(); assert.equal((await deletion).status, 200);
-    assert.equal(f.runtime.sessions.active.has(session.id), false);
-  } finally { unblock(); fs.rm = original; }
+  const create = async () => (await f.request('/sessions', { projectId: project.id, provider: 'claude' })).data;
+  const target = await create();
+  const neighbor = await create();
+  const route = `/sessions/${target.id}`;
+  const upload = async session => {
+    const form = new FormData();
+    form.append('files', new Blob(['original upload']), 'note.txt');
+    const response = await fetch(`${f.base}/api/sessions/${session.id}/attachments`, {
+      method: 'POST', headers: { 'X-API-Key': f.config.apiKey }, body: form,
+    });
+    assert.equal(response.status, 201);
+    const [attachment] = await response.json();
+    return store.get('attachments', attachment.id);
+  };
+  const file = await upload(target);
+  const other = await upload(neighbor);
+  await f.request(`${route}/messages`, { text: 'work', attachmentIds: [file.id] });
+  await waitFor(() => store.get('sessions', target.id).status === 'finished');
+  assert.ok(store.events(target.id).length);
+  const code = path.join(f.projectDir, 'app.js');
+  const artifact = path.join(f.projectDir, 'report.pdf');
+  await fs.writeFile(code, 'const changed = true;');
+  await fs.writeFile(artifact, 'generated report');
+
+  assert.equal((await fetch(f.base + '/api' + route, { method: 'DELETE' })).status, 401);
+  assert.equal((await f.request(route, undefined, 'DELETE')).status, 200);
+  assert.equal((await f.request(route)).status, 404);
+  assert.equal((await f.request(`${route}/messages`, { text: 'wait' })).status, 404);
+  assert.deepEqual(store.events(target.id), []);
+  assert.equal(store.get('attachments', file.id), null);
+  assert.equal((await f.request(`/attachments/${file.id}`)).status, 404);
+  assert.equal(await fs.readFile(file.path, 'utf8'), 'original upload');
+  assert.equal(await fs.readFile(code, 'utf8'), 'const changed = true;');
+  assert.equal(await fs.readFile(artifact, 'utf8'), 'generated report');
+  assert.deepEqual(store.get('sessions', neighbor.id), neighbor);
+  assert.deepEqual(store.get('attachments', other.id), other);
+  assert.deepEqual(store.get('projects', project.id), project);
+});
+
+test('session deletion rolls back related changes without notifying clients if a write fails', async t => {
+  const f = await fixture(); t.after(f.close);
+  const { store } = f.runtime;
+  const project = (await f.request('/projects', { path: f.projectDir })).data;
+  const { id } = (await f.request('/sessions', { projectId: project.id, provider: 'claude' })).data;
+  store.put('attachments', { id: 'file', sessionId: id });
+  store.event(id, 'status', { status: 'finished' });
+  store.db.exec(`CREATE TEMP TRIGGER block_delete BEFORE DELETE ON records WHEN OLD.kind = 'sessions'
+    BEGIN SELECT RAISE(ABORT, 'simulated failure'); END`);
+  const changes = [];
+  store.on('change', event => changes.push(event));
+  assert.throws(() => store.delete('sessions', id), /simulated failure/);
+  assert.ok(store.get('sessions', id));
+  assert.ok(store.get('attachments', 'file'));
+  assert.equal(store.events(id).length, 1);
+  assert.deepEqual(changes, []);
 });
 
 test('cancelling a program terminates TERM-ignoring descendants with closed stdio', { skip: process.platform !== 'linux' }, async t => {

@@ -8,7 +8,8 @@ ESM JavaScript, Node 24, Express 5, SQLite via node:sqlite; React/Vite client. R
 - GET /dashboard -> `{counts:{running,needs_input,finished,failed,idle,interrupted,cancelled},sessions:Session[],providers:Provider[],jobs:Job[],recentRuns:Run[]}`.
 - GET /projects -> Project[]; POST `{name,path}` -> Project; DELETE /projects/:id (requires removal of all linked sessions and job definitions first; never deletes host project files).
 - GET /projects/:id/files?path=&cursor=&limit=200 -> `{path,entries:[{name,path,type,size}],nextCursor}`. Lazy, paginated, no total entry cap. GET /projects/:id/file?path= -> `{path,content,truncated}` text preview.
-- GET /sessions?projectId= -> Session[]; POST /sessions `{projectId,title?,provider,model?,effort?,permissionMode:'default'|'bypass',prompt?,attachmentIds?}` -> Session. GET /sessions/:id -> Session; PATCH /sessions/:id `{title?,model?,effort?,permissionMode?}` (model etc idle only); DELETE (idle only).
+- GET /sessions?projectId= -> Session[]; POST /sessions `{projectId,title?,provider,model?,effort?,permissionMode:'default'|'bypass',prompt?,attachmentIds?}` -> Session. GET /sessions/:id -> Session; PATCH /sessions/:id `{title?,model?,effort?,permissionMode?}` (model etc idle only).
+- DELETE /sessions/:id -> `{ok:true}` for inactive sessions without active uploads or job runs. Deletes the session, events and attachment records, clears completed run links and leaves all files on disk.
 - GET /sessions/:id/events?after=0&limit=500 -> Event[]; POST /sessions/:id/messages `{text,attachmentIds?:[]}` -> `{accepted:true}` (409 if busy).
 - POST /sessions/:id/input `{requestId,answers?:{[questionId]:string|string[]},decision?:'allow'|'deny',text?:string}` -> `{accepted:true}`. POST /sessions/:id/stop.
 - POST /sessions/:id/attachments multipart `files` -> Attachment[]; GET /attachments/:id -> download.

@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, Check, ChevronRight, CircleCheck, Clock3, Folder, FolderPlus, Gauge, HelpCircle, LayoutDashboard, LogOut, Menu, MessageSquare, Monitor, Moon, Plus, RefreshCw, Search, Settings, Shield, Sparkles, Sun, Terminal, Timer, X, Zap } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, Check, ChevronRight, CircleCheck, Clock3, Folder, FolderPlus, Gauge, HelpCircle, LayoutDashboard, LogOut, Menu, MessageSquare, Monitor, Moon, Plus, RefreshCw, Search, Settings, Shield, Sparkles, Sun, Terminal, Timer, Trash2, X, Zap } from 'lucide-react';
 import { api, activeStatuses, formatDate, navigate, relativeTime } from './api.js';
-import { Button, Empty, ErrorNotice, Field, IconButton, Loading, Logo, Modal, ModelControls, ProviderIcon, SectionHeading, Status, statusNames } from './ui.jsx';
+import { Button, ConfirmDialog, Empty, ErrorNotice, Field, IconButton, Loading, Logo, Modal, ModelControls, ProviderIcon, SectionHeading, Status, statusNames } from './ui.jsx';
 import SessionPage, { NewSessionDialog } from './Session.jsx';
 import ProjectsPage, { NewProjectDialog } from './Projects.jsx';
 import JobsPage from './Jobs.jsx';
@@ -70,7 +70,9 @@ export default function App() {
     return () => { events.close(); clearTimeout(debounce); clearInterval(poll); window.removeEventListener('focus', focus); };
   }, [user, refresh]);
   const updatePreferences = async changes => { const result = await api('/preferences', { method: 'PATCH', body: changes }); setPreferences(result); if (changes.sound) notificationSound(); };
-  const context = { user, dashboard, projects, providers: dashboard?.providers || [], version, refresh, notify: setNotice, preferences, updatePreferences, openSession: projectId => setDialog({ kind: 'session', projectId }), openProject: () => setDialog({ kind: 'project' }) };
+  const context = { user, dashboard, projects, providers: dashboard?.providers || [], version, refresh, notify: setNotice, preferences, updatePreferences, openSession: projectId => setDialog({ kind: 'session', projectId }), openProject: () => setDialog({ kind: 'project' }),
+    requestSessionDeletion: session => setDialog({ kind: 'delete-session', session }),
+  };
   if (user === undefined) return <div className="boot"><Logo /><ErrorNotice message={bootError} onRetry={boot} />{!bootError && <Loading />}</div>;
   if (!user) return <Login onLogin={setUser} />;
   const projectId = route.startsWith('/projects/') ? route.split('/')[2] : null;
@@ -85,7 +87,15 @@ export default function App() {
       <div className="nav-section-heading"><span className="nav-label">PROJECTS</span><IconButton label="Add project" icon={Plus} onClick={context.openProject} /></div>
       <nav className="projects-nav" aria-label="Projects">{projects.map(project => <NavItem key={project.id} href={`/projects/${project.id}`} current={project.id === projectId} icon={Folder}>{project.name}<span className="project-running">{dashboard?.sessions?.filter(s => s.projectId === project.id && activeStatuses.includes(s.status)).length || ''}</span></NavItem>)}{!projects.length && <button className="sidebar-empty" onClick={context.openProject}><FolderPlus size={15} />Add your first project</button>}</nav>
       <div className="nav-section-heading"><span className="nav-label">RECENT SESSIONS</span><MessageSquare size={13} /></div>
-      <nav className="recent-nav" aria-label="Recent sessions">{dashboard?.sessions?.slice(0, 6).map(session => <a key={session.id} href={`#/sessions/${session.id}`} className={`recent-link ${session.id === sessionId ? 'active' : ''}`}><Status status={session.status} compact /><span>{session.title || 'Untitled session'}</span></a>)}{!dashboard?.sessions?.length && <p className="sidebar-note">Your conversations will appear here.</p>}</nav>
+      <nav className="recent-nav" aria-label="Recent sessions">
+        {dashboard?.sessions?.slice(0, 6).map(session => <div className="recent-entry" key={session.id}>
+          <a href={`#/sessions/${session.id}`} className={`recent-link ${session.id === sessionId ? 'active' : ''}`}>
+            <Status status={session.status} compact /><span>{session.title || 'Untitled session'}</span>
+          </a>
+          <DeleteSessionButton session={session} />
+        </div>)}
+        {!dashboard?.sessions?.length && <p className="sidebar-note">Your conversations will appear here.</p>}
+      </nav>
       <div className="sidebar-bottom"><div className={`connection ${connection}`}><span />{connection === 'connected' ? 'Workspace connected' : connection === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'}</div><NavItem href="/settings" current={route === '/settings'} icon={Settings}>Settings</NavItem><div className="profile"><span className="avatar">{user.username?.[0]?.toUpperCase() || 'S'}</span><div><strong>{user.username}</strong><small>Personal workspace</small></div><IconButton label="Sign out" icon={LogOut} onClick={async () => { try { await api('/auth/logout', { method: 'POST' }); setUser(null); setDashboard(null); } catch (e) { setNotice(e.message); } }} /></div></div>
     </aside>
     <div className="main-shell"><header className="topbar"><div className="breadcrumb"><IconButton className="mobile-only" label="Open navigation" icon={Menu} onClick={() => setDrawer(true)} /><span>Workspace</span><ChevronRight size={13} /><strong>{pageTitle}</strong>{currentProject && <><ChevronRight size={13} /><span>{currentProject.name}</span></>}</div><div className="topbar-right"><span className="private-label"><Shield size={13} />Self-hosted & private</span><IconButton label="Refresh workspace" icon={RefreshCw} onClick={refresh} /></div></header>
@@ -95,6 +105,19 @@ export default function App() {
     {notice && <div className="toast" role="status"><Check size={17} />{notice}<IconButton icon={X} label="Dismiss notification" onClick={() => setNotice('')} /></div>}
     {dialog?.kind === 'session' && <NewSessionDialog projectId={dialog.projectId} onClose={() => setDialog(null)} />}
     {dialog?.kind === 'project' && <NewProjectDialog onClose={() => setDialog(null)} />}
+    {dialog?.kind === 'delete-session' && <ConfirmDialog
+      title={`Delete “${dialog.session.title || 'Untitled session'}”?`}
+      description="This permanently removes the conversation and attachment records from Orion. Code changes, generated files, and uploads stay on disk."
+      label="Delete session"
+      onClose={() => setDialog(null)}
+      onConfirm={async () => {
+        const { id, projectId } = dialog.session;
+        await api(`/sessions/${id}`, { method: 'DELETE' });
+        if (sessionId === id) navigate(`/projects/${projectId}`);
+        refresh();
+        setNotice('Session deleted');
+      }}
+    />}
   </div></WorkspaceContext.Provider>;
 }
 
@@ -126,8 +149,27 @@ function Dashboard() {
   </div>;
 }
 
+export function DeleteSessionButton({ session, label }) {
+  const { requestSessionDeletion } = useWorkspace();
+  if (activeStatuses.includes(session.status)) return null;
+  return <IconButton className="session-delete" icon={Trash2} aria-haspopup="dialog"
+    label={label || `Delete session “${session.title || 'Untitled session'}”`}
+    onClick={() => requestSessionDeletion(session)} />;
+}
+
 export function SessionRow({ session, project }) {
-  return <a className="session-row" href={`#/sessions/${session.id}`}><span className="session-provider"><ProviderIcon id={session.provider} size={22} /></span><div className="session-row-main"><strong>{session.title || 'Untitled session'}</strong><div>{project && <><Folder size={11} /><span>{project.name}</span><span className="meta-dot">·</span></>}<span>{session.model || (session.provider === 'claude' ? 'Claude Code' : 'Codex')}</span></div></div><div className="session-row-meta"><Status status={session.status} /><time dateTime={session.updatedAt}>{relativeTime(session.updatedAt)}</time></div><ChevronRight className="row-arrow" size={15} /></a>;
+  return <div className="session-row">
+    <a className="session-link" href={`#/sessions/${session.id}`}>
+      <span className="session-provider"><ProviderIcon id={session.provider} size={22} /></span>
+      <div className="session-row-main">
+        <strong>{session.title || 'Untitled session'}</strong>
+        <div>{project && <><Folder size={11} /><span>{project.name}</span><span className="meta-dot">·</span></>}<span>{session.model || (session.provider === 'claude' ? 'Claude Code' : 'Codex')}</span></div>
+      </div>
+      <div className="session-row-meta"><Status status={session.status} /><time dateTime={session.updatedAt}>{relativeTime(session.updatedAt)}</time></div>
+      <ChevronRight className="row-arrow" size={15} />
+    </a>
+    <DeleteSessionButton session={session} />
+  </div>;
 }
 
 function ProviderCard({ provider, settings = false }) {

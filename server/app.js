@@ -134,25 +134,18 @@ async function createAppInternal({ config, providers, store: suppliedStore, sche
   app.get('/api/sessions/:id', (req, res) => res.json(get('sessions', req.params.id)));
   app.patch('/api/sessions/:id', (req, res) => {
     get('sessions', req.params.id);
-    if (sessions.deleting.has(req.params.id)) fail(409, 'Session is being deleted');
     const input = parse(z.object({ title: z.string().trim().min(1).max(160).optional(), ...selection }).strict(), req.body);
     if (sessions.active.has(req.params.id) && Object.keys(input).some(k => k !== 'title')) fail(409, 'Stop the session before changing model, effort, or permissions');
     res.json(store.patch('sessions', req.params.id, input));
   });
-  app.delete('/api/sessions/:id', async (req, res) => {
-    get('sessions', req.params.id);
-    if (sessions.deleting.has(req.params.id) || uploading.has(req.params.id)) fail(409, 'Session has a file operation in progress');
-    if (sessions.active.has(req.params.id)) fail(409, 'Stop the session before deleting it');
-    if (store.all('runs').some(r => r.sessionId === req.params.id && busyStatuses.includes(r.status))) fail(409, 'Stop the job run before deleting its session');
-    sessions.deleting.add(req.params.id);
-    try {
-      for (const attachment of store.all('attachments').filter(a => a.sessionId === req.params.id)) {
-        await fs.rm(attachment.path, { force: true }); store.delete('attachments', attachment.id);
-      }
-      store.delete('sessions', req.params.id); res.json({ ok: true });
-    } finally {
-      sessions.deleting.delete(req.params.id);
-    }
+  app.delete('/api/sessions/:id', (req, res) => {
+    const session = get('sessions', req.params.id);
+    if (uploading.has(session.id)) fail(409, 'Session has a file operation in progress');
+    if (sessions.active.has(session.id) || busyStatuses.includes(session.status)) fail(409, 'Stop the session before deleting it');
+    if (store.all('runs').some(r => r.sessionId === session.id && busyStatuses.includes(r.status))) fail(409, 'Stop the job run before deleting its session');
+    // Keep the checks and database deletion synchronous so a turn or upload cannot start in between.
+    store.delete('sessions', session.id);
+    res.json({ ok: true });
   });
   app.get('/api/sessions/:id/events', (req, res) => {
     get('sessions', req.params.id);
@@ -175,7 +168,6 @@ async function createAppInternal({ config, providers, store: suppliedStore, sche
   const upload = multer({ storage: multer.diskStorage({ destination: uploadsDir, filename: (_req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 15)}`) }), limits: { fileSize: config.maxUploadBytes, files: 10, fields: 0, parts: 10 } });
   app.post('/api/sessions/:id/attachments', async (req, res) => {
     get('sessions', req.params.id);
-    if (sessions.deleting.has(req.params.id)) fail(409, 'Session is being deleted');
     uploading.set(req.params.id, (uploading.get(req.params.id) || 0) + 1);
     const attachments = [];
     let committed = false;

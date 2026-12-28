@@ -38,6 +38,14 @@ Screenshots and traces are saved under ignored `test-results/`; traces are retai
 
 The final automated command output is retained in [VALIDATION.md](VALIDATION.md). A separate browser login to the actual systemd-hosted instance also passed and displayed both real provider catalogs and quotas; its local screenshot is `test-results/host-dashboard.png`.
 
+## Session deletion
+
+On **2026-12-28**, an isolated copy passed all 49 Node tests with `npm test`, built with `npm run build`, and passed all seven browser scenarios with `npm run test:e2e`. The temporary Playwright configuration used port **3101**, separate data, and controlled providers.
+
+- The API tests verified that deletion removed the session, transcript events, and attachment metadata. A source file, generated report, uploaded bytes, and another session's attachment survived. Completed job runs retained their output, and a simulated database failure rolled back the deletion without notifying clients.
+- Chromium covered confirmation and cancellation, project search filters, dashboard and sidebar deletion, and returning to the project after deleting the open session. The server refused deletion when a turn started after the dialog opened.
+- Additional checks covered the session header and long titles at 320, 390, 768 and 1440 pixels. Session rows and dialogs fit without horizontal overflow.
+
 ## Conversation response details
 
 On **2026-12-28**, the chronological grouping update passed all 48 tests with `npm test` and built with `npm run build` in an isolated copy. All five Playwright scenarios passed on port **3101** with a temporary configuration, a separate test data directory and controlled providers. The response details scenario checks that activity before, between and after replies expands independently. It also checks keyboard expansion, nested search results, approval while a group is open, follow-up prompts and collapsed history after reload.

@@ -45,9 +45,29 @@ export class Store extends EventEmitter {
   }
   delete(kind, id) {
     this.check(kind);
+    if (kind === 'sessions') return this.deleteSession(id);
     this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind, id);
-    if (kind === 'sessions') this.db.prepare('DELETE FROM events WHERE session_id=?').run(id);
     this.emit('change', { entity: kind.slice(0, -1), id, deleted: true });
+  }
+  deleteSession(id) {
+    // Only remove Orion records. Keep uploaded files and completed job output.
+    let attachments, runs;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      attachments = this.db.prepare(`DELETE FROM records
+        WHERE kind='attachments' AND json_extract(data,'$.sessionId')=? RETURNING id`).all(id);
+      runs = this.db.prepare(`UPDATE records SET data=json_set(data,'$.sessionId',NULL)
+        WHERE kind='runs' AND json_extract(data,'$.sessionId')=? RETURNING id`).all(id);
+      this.db.prepare('DELETE FROM events WHERE session_id=?').run(id);
+      this.db.prepare("DELETE FROM records WHERE kind='sessions' AND id=?").run(id);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    for (const attachment of attachments) this.emit('change', { entity: 'attachment', id: attachment.id, deleted: true });
+    for (const run of runs) this.emit('change', { entity: 'run', id: run.id });
+    this.emit('change', { entity: 'session', id, deleted: true });
   }
   event(sessionId, type, data) {
     const createdAt = now();

@@ -139,6 +139,91 @@ test('Codex session links and response details render structured thread status',
   expect(errors).toEqual([]);
 });
 
+test('delete from project and recent lists without opening the session or losing the filter', async ({ page }) => {
+  await login(page);
+  const [project] = await (await page.request.get('/api/projects')).json();
+  async function create(title, prompt) {
+    const response = await page.request.post('/api/sessions', {
+      data: { projectId: project.id, provider: 'claude', title, prompt },
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  }
+  const first = await create('Review draft', 'review');
+  await create('Review notes');
+  const waiting = await create('Review question', 'question');
+  const recent = page.getByRole('navigation', { name: 'Recent sessions' });
+  const sessionLink = (container, title) => container.getByRole('link', { name: new RegExp(title) });
+  const trash = (container, title) => container.getByRole('button', { name: `Delete session “${title}”` });
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByRole('button', { name: 'Delete session', exact: true });
+  await page.getByRole('navigation', { name: 'Projects' }).getByRole('link', { name: /^Browser project/ }).click();
+  const projectList = page.locator('.project-sessions');
+  const filter = page.getByLabel('Search project sessions');
+  await filter.fill('Review');
+  await expect(sessionLink(projectList, waiting.title)).toContainText('Needs input');
+  await expect(sessionLink(recent, waiting.title)).toBeVisible();
+  await expect(trash(projectList, waiting.title)).toHaveCount(0);
+  await expect(trash(recent, waiting.title)).toHaveCount(0);
+  const projectUrl = page.url();
+  await trash(projectList, first.title).click();
+  await expect(page).toHaveURL(projectUrl);
+  await expect(dialog).toContainText(first.title);
+  await expect(dialog).toContainText('stay on disk');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sessionLink(projectList, first.title)).toBeVisible();
+  await trash(projectList, first.title).click();
+  await confirm.click();
+  await expect(sessionLink(projectList, first.title)).toHaveCount(0);
+  await expect(sessionLink(recent, first.title)).toHaveCount(0);
+  await expect(filter).toHaveValue('Review');
+  await expect(page).toHaveURL(projectUrl);
+  expect((await page.request.get(`/api/sessions/${first.id}`)).status()).toBe(404);
+
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  const dashboard = page.locator('.sessions-panel');
+  await expect(trash(dashboard, waiting.title)).toHaveCount(0);
+  await trash(dashboard, 'Review notes').click();
+  await confirm.click();
+  await expect(sessionLink(dashboard, 'Review notes')).toHaveCount(0);
+  await expect(sessionLink(dashboard, waiting.title)).toBeVisible();
+  await page.request.post(`/api/sessions/${waiting.id}/stop`);
+  await sessionLink(recent, waiting.title).click();
+  await expect(page.locator('.session-header')).toContainText('Cancelled');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await trash(recent, waiting.title).click();
+  await expect(dialog).toContainText(waiting.title);
+  await confirm.click();
+  await expect(page).toHaveURL(projectUrl);
+  await expect(projectList).toBeVisible();
+  await expect(sessionLink(projectList, waiting.title)).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('deletion is refused if a session starts after the confirmation opens', async ({ page }) => {
+  await login(page);
+  const [project] = await (await page.request.get('/api/projects')).json();
+  const response = await page.request.post('/api/sessions', {
+    data: { projectId: project.id, provider: 'codex', title: 'Busy during confirmation' },
+  });
+  const { id } = await response.json();
+  await page.goto(`/#/sessions/${id}`);
+  const header = page.locator('.session-header');
+  const dialog = page.getByRole('dialog');
+  await header.getByRole('button', { name: 'Delete session', exact: true }).click();
+  const route = `/api/sessions/${id}`;
+  const start = await page.request.post(`${route}/messages`, { data: { text: 'wait' } });
+  expect(start.status()).toBe(202);
+  await dialog.getByRole('button', { name: 'Delete session' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Stop the session');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(header).toContainText('Running');
+  await expect(header.getByRole('button', { name: 'Delete session' })).toHaveCount(0);
+  await page.request.post(`${route}/stop`);
+  await expect(header).toContainText('Cancelled');
+});
+
 test('program job creation, execution, output and pause; real project file preview', async ({ page }) => {
   await login(page);
   await page.getByRole('link', { name: 'Browser project', exact: true }).click();

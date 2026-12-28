@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Copy, FileText, Folder, GitBranch, Globe, Loader2, MessageSquare, Paperclip, Pencil, Plus, Settings2, Shield, Square, Terminal, Trash2, User, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Copy, FileText, Folder, GitBranch, Globe, Loader2, MessageSquare, Paperclip, Pencil, Plus, Settings2, Shield, Square, Terminal, User, X } from 'lucide-react';
 import { activeStatuses, api, formatBytes, formatDate, navigate } from './api.js';
-import { Button, ConfirmDialog, Empty, ErrorNotice, Field, IconButton, Loading, Modal, ModelControls, ProviderIcon, Status } from './ui.jsx';
-import { useWorkspace } from './App.jsx';
+import { Button, Empty, ErrorNotice, Field, IconButton, Loading, Modal, ModelControls, ProviderIcon, Status } from './ui.jsx';
+import { DeleteSessionButton, useWorkspace } from './App.jsx';
 import { buildTranscript } from './transcript.js';
 
 const draftKey = id => `orion-draft-${id}`;
@@ -38,7 +38,7 @@ export function NewSessionDialog({ projectId, onClose }) {
 export default function SessionPage({ id }) {
   const { version, refresh, projects, providers, notify } = useWorkspace();
   const [session, setSession] = useState(null); const [events, setEvents] = useState([]); const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true); const [controls, setControls] = useState(false); const [editTitle, setEditTitle] = useState(false); const [title, setTitle] = useState(''); const [deleting, setDeleting] = useState(false); const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true); const [controls, setControls] = useState(false); const [editTitle, setEditTitle] = useState(false); const [title, setTitle] = useState(''); const [busy, setBusy] = useState(false);
   const lastId = useRef(0); const scrollRef = useRef(null); const nearBottom = useRef(true); const fetchSessionRef = useRef(null);
   useEffect(() => {
     let ignore = false; let fetching = false; let pending = false;
@@ -72,7 +72,7 @@ export default function SessionPage({ id }) {
   if (loading) return <Loading label="Opening session…" />;
   if (!session) return <div className="page-padding"><ErrorNotice message={error} onRetry={refresh} /><a className="text-link" href="#/">Back to overview</a></div>;
   const project = projects.find(p => p.id === session.projectId); const isActive = activeStatuses.includes(session.status);
-  return <div className="session-page"><div className="session-header"><a href={project ? `#/projects/${project.id}` : '#/'} className="icon-button" aria-label="Back to project"><ArrowLeft size={18} /></a><span className={`session-logo tile-${session.provider}`}><ProviderIcon id={session.provider} size={25} /></span><div className="session-title-block">{editTitle ? <form onSubmit={async e => { e.preventDefault(); try { const value = await api(`/sessions/${id}`, { method: 'PATCH', body: { title } }); setSession(value); setEditTitle(false); refresh(); } catch (error) { setError(error.message); } }}><input aria-label="Session name" autoFocus value={title} onChange={e => setTitle(e.target.value)} required maxLength={160} /><IconButton label="Save session name" icon={Check} type="submit" /><IconButton label="Cancel rename" icon={X} type="button" onClick={() => setEditTitle(false)} /></form> : <h1>{session.title || 'Untitled session'}<IconButton label="Rename session" icon={Pencil} onClick={() => { setTitle(session.title || ''); setEditTitle(true); }} /></h1>}<div className="session-subtitle">{project && <a href={`#/projects/${project.id}`}><Folder size={12} />{project.name}</a>}<span>·</span><span>{session.model || 'Provider default'}</span>{session.effort && <><span>·</span><span>{session.effort} effort</span></>}</div></div><div className="session-header-actions"><Status status={session.status} /><IconButton label="Session settings" icon={Settings2} onClick={() => setControls(!controls)} aria-expanded={controls} />{!isActive && <IconButton label="Delete session" icon={Trash2} onClick={() => setDeleting(true)} />}</div></div>
+  return <div className="session-page"><div className="session-header"><a href={project ? `#/projects/${project.id}` : '#/'} className="icon-button" aria-label="Back to project"><ArrowLeft size={18} /></a><span className={`session-logo tile-${session.provider}`}><ProviderIcon id={session.provider} size={25} /></span><div className="session-title-block">{editTitle ? <form onSubmit={async e => { e.preventDefault(); try { const value = await api(`/sessions/${id}`, { method: 'PATCH', body: { title } }); setSession(value); setEditTitle(false); refresh(); } catch (error) { setError(error.message); } }}><input aria-label="Session name" autoFocus value={title} onChange={e => setTitle(e.target.value)} required maxLength={160} /><IconButton label="Save session name" icon={Check} type="submit" /><IconButton label="Cancel rename" icon={X} type="button" onClick={() => setEditTitle(false)} /></form> : <h1>{session.title || 'Untitled session'}<IconButton label="Rename session" icon={Pencil} onClick={() => { setTitle(session.title || ''); setEditTitle(true); }} /></h1>}<div className="session-subtitle">{project && <a href={`#/projects/${project.id}`}><Folder size={12} />{project.name}</a>}<span>·</span><span>{session.model || 'Provider default'}</span>{session.effort && <><span>·</span><span>{session.effort} effort</span></>}</div></div><div className="session-header-actions"><Status status={session.status} /><IconButton label="Session settings" icon={Settings2} onClick={() => setControls(!controls)} aria-expanded={controls} /><DeleteSessionButton session={session} label="Delete session" /></div></div>
     {controls && <div className="session-settings"><ModelControls providers={providers} value={session} onChange={saveSettings} disabled={isActive} showProvider={false} /><p>{isActive ? 'Model, effort, and permissions can be changed after the current turn ends.' : 'Changes apply to your next message.'}{session.permissionMode === 'bypass' && ' Tool approvals are bypassed.'}</p></div>}
     <div className="session-error"><ErrorNotice message={error || session.error} onRetry={error ? refresh : undefined} /></div>
     <div className="transcript-scroll" ref={scrollRef} onScroll={e => { const element = e.currentTarget; nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 140; }}><div className="transcript">
@@ -87,7 +87,6 @@ export default function SessionPage({ id }) {
       {session.status === 'interrupted' && <div className="inline-info">This turn was interrupted. Send a message to continue the conversation.</div>}
     </div></div>
     <div className="composer-area"><Composer id={id} disabled={isActive} status={session.status} onSent={() => { nearBottom.current = true; refresh(); }} onStop={stop} stopping={busy} /><div className="composer-footer"><span><Shield size={11} />{session.permissionMode === 'bypass' ? 'Approvals bypassed' : 'Approval required for protected actions'}</span><span>Runs in your project folder</span></div></div>
-    {deleting && <ConfirmDialog title="Delete this session?" description="The conversation and its attachments will be removed from Orion." onClose={() => setDeleting(false)} onConfirm={async () => { await api(`/sessions/${id}`, { method: 'DELETE' }); refresh(); navigate(project ? `/projects/${project.id}` : '/'); }} />}
   </div>;
 }
 

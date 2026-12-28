@@ -9,7 +9,6 @@ export class SessionManager {
     this.providers = providers;
     this.active = new Map();
     this.updating = new Set();
-    this.deleting = new Set();
   }
   create(input) {
     if (!this.store.get('projects', input.projectId)) fail(404, 'Project not found');
@@ -25,7 +24,6 @@ export class SessionManager {
   start(id, text, attachmentIds = []) {
     const session = this.store.get('sessions', id);
     if (!session) fail(404, 'Session not found');
-    if (this.deleting.has(id)) fail(409, 'Session is being deleted');
     if (this.active.has(id)) fail(409, 'Session is already running');
     if (this.updating.has(session.provider)) fail(409, 'Provider update is in progress');
     const provider = this.providers.get(session.provider);

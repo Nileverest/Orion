@@ -50,7 +50,9 @@ Multi-select values may be string arrays; free text is supported. Permission res
 
 ## Files
 
-Create a session before uploading. POST multipart data to `/sessions/:id/attachments` with repeated `files` parts (up to 10 files, 25 MiB each by default; configurable). Returned IDs can be included in the next message. Downloads require authentication. Uploaded files are separate from project files and provider adapters receive their host paths. Remove a session to remove its uploaded attachments.
+Create a session before uploading. POST multipart data to `/sessions/:id/attachments` with repeated `files` parts (up to 10 files, 25 MiB each by default; configurable). Returned IDs can be included in the next message. Downloads require authentication. Uploaded files are separate from project files and provider adapters receive their host paths.
+
+`DELETE /sessions/:id` permanently removes the session, transcript events, and attachment metadata in one database transaction. Attachment download links stop working. Completed job runs keep their output and have their `sessionId` cleared. Project files, generated artifacts, provider files, and stored uploads remain on disk. This operation does not reclaim upload storage. Active sessions, active job runs, and uploads in progress block deletion with HTTP 409.
 
 Project trees use `GET /projects/:id/files?path=relative/subdir&cursor=0&limit=200`. `nextCursor:null` marks completion. Each directory is loaded independently and has no 10,000-entry cap. Text previews are available through `/projects/:id/file?path=relative/file` up to 256 KiB; `truncated` is explicit. Absolute paths, parent traversal and symlinks escaping the registered root are rejected. Binary previews are rejected; uploads may contain any file type.
 
