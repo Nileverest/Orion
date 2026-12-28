@@ -1,0 +1,75 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, chmodSync } from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+
+const tables = new Set(['projects', 'sessions', 'jobs', 'runs', 'attachments', 'preferences', 'revoked_tokens']);
+export const now = () => new Date().toISOString();
+
+export class Store extends EventEmitter {
+  constructor(dataDir) {
+    super();
+    this.setMaxListeners(0);
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    chmodSync(dataDir, 0o700);
+    this.db = new DatabaseSync(path.join(dataDir, 'orion.sqlite'));
+    chmodSync(path.join(dataDir, 'orion.sqlite'), 0o600);
+    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+    this.db.exec(`CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(kind,id));
+      CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
+      CREATE UNIQUE INDEX IF NOT EXISTS project_path ON records(json_extract(data,'$.path')) WHERE kind='projects';
+      CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS session_events ON events(session_id,id);
+      PRAGMA user_version=1;`);
+  }
+  check(kind) { if (!tables.has(kind)) throw new Error('Unknown record kind'); }
+  get(kind, id) {
+    this.check(kind);
+    const row = this.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind, id);
+    return row ? JSON.parse(row.data) : null;
+  }
+  all(kind) {
+    this.check(kind);
+    return this.db.prepare('SELECT data FROM records WHERE kind=? ORDER BY rowid DESC').all(kind).map(r => JSON.parse(r.data));
+  }
+  put(kind, item) {
+    this.check(kind);
+    this.db.prepare('INSERT INTO records(kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind, item.id, JSON.stringify(item));
+    this.emit('change', { entity: kind === 'preferences' ? 'preferences' : kind.slice(0, -1), id: item.id });
+    return item;
+  }
+  patch(kind, id, patch) {
+    const value = this.get(kind, id);
+    if (!value) return null;
+    return this.put(kind, { ...value, ...patch, updatedAt: now() });
+  }
+  delete(kind, id) {
+    this.check(kind);
+    this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind, id);
+    if (kind === 'sessions') this.db.prepare('DELETE FROM events WHERE session_id=?').run(id);
+    this.emit('change', { entity: kind.slice(0, -1), id, deleted: true });
+  }
+  event(sessionId, type, data) {
+    const createdAt = now();
+    const result = this.db.prepare('INSERT INTO events(session_id,type,data,created_at) VALUES (?,?,?,?)').run(sessionId, type, JSON.stringify(data), createdAt);
+    const event = { id: Number(result.lastInsertRowid), sessionId, type, data, createdAt };
+    this.emit('change', { entity: 'event', id: event.id, sessionId });
+    return event;
+  }
+  events(sessionId, after = 0, limit = 500) {
+    return this.db.prepare('SELECT * FROM events WHERE session_id=? AND id>? ORDER BY id LIMIT ?').all(sessionId, after, limit)
+      .map(r => ({ id: r.id, sessionId: r.session_id, type: r.type, data: JSON.parse(r.data), createdAt: r.created_at }));
+  }
+  recover() {
+    for (const session of this.all('sessions')) {
+      if (['running', 'needs_input'].includes(session.status)) {
+        this.patch('sessions', session.id, { status: 'interrupted', pendingInput: null, error: 'Server restarted during execution. Send another message to resume.' });
+        this.event(session.id, 'status', { status: 'interrupted', reason: 'server_restart' });
+      }
+    }
+    for (const run of this.all('runs')) {
+      if (['running', 'needs_input'].includes(run.status)) this.patch('runs', run.id, { status: 'interrupted', finishedAt: now(), error: 'Server restarted; run was not replayed.' });
+    }
+  }
+  close() { this.db.close(); }
+}
