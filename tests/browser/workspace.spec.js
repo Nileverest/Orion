@@ -45,9 +45,136 @@ test('session choices, two browsers, attachments, settings and cancellation', as
   expect(errors).toEqual([]);
 });
 
+test('new session bypasses approvals and sends only saved follow-ups after the answer', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: 'New session' }).first().click();
+  const permissions = page.getByLabel('Permissions', { exact: true });
+  await expect(permissions).toHaveValue('bypass');
+  await page.getByLabel('Provider', { exact: true }).selectOption('codex');
+  await expect(permissions).toHaveValue('bypass');
+  await expect(page.getByText(/without asking for approval/)).toBeVisible();
+  await page.getByLabel('Your prompt', { exact: true }).fill('question');
+  await page.getByRole('button', { name: 'Create session', exact: true }).click();
+  await expect(page.locator('.composer-footer')).toContainText('Approvals bypassed');
+  const questions = page.getByRole('region', { name: 'Agent questions' });
+  const queue = page.getByRole('region', { name: 'Queued messages' });
+  const message = page.getByLabel('Message', { exact: true });
+  const enqueue = page.getByRole('button', { name: 'Queue', exact: true });
+  await expect(questions).toBeVisible();
+  await expect(enqueue).toBeDisabled();
+  await page.locator('input[type=file]').setInputFiles({ name: 'proof.txt', mimeType: 'text/plain', buffer: Buffer.from('proof') });
+  await expect(page.locator('.attachment-chips')).toContainText('proof.txt');
+  await message.fill('original');
+  await message.press('Control+Enter');
+  await expect(queue).toContainText('original');
+  await expect(queue).toContainText('proof.txt');
+  await expect(message).toHaveValue('');
+  await message.fill('discard me');
+  await enqueue.click();
+  await expect(queue.getByRole('listitem')).toHaveCount(2);
+  await page.reload();
+  await expect(queue.getByRole('listitem')).toHaveCount(2);
+  await queue.getByRole('listitem').last().getByRole('button', { name: 'Delete queued message' }).click();
+  await expect(queue.getByRole('listitem')).toHaveCount(1);
+  await message.fill('separate unsent draft');
+  await queue.getByRole('button', { name: 'Edit queued message' }).click();
+  const dialog = page.getByRole('dialog');
+  const edit = dialog.getByLabel('Queued message', { exact: true });
+  await expect(edit).toHaveValue('original');
+  await expect(dialog).toContainText('proof.txt');
+  await edit.fill('saved follow-up');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(queue).toContainText('saved follow-up');
+  await expect(message).toHaveValue('separate unsent draft');
+  await expect(page.locator('.message')).toHaveCount(1);
+  await expect(questions).toBeVisible();
+  await page.screenshot({ path: 'test-results/queue-desktop.png' });
+  await questions.getByRole('radio', { name: 'Green' }).check();
+  await questions.getByRole('button', { name: 'Submit answers' }).click();
+  await expect(queue).toBeHidden();
+  await expect(page.locator('.message')).toContainText(['question', 'Green', 'saved follow-up', 'received 1 attachments']);
+  await expect(page.locator('.message')).toHaveCount(4);
+  await expect(page.locator('.transcript')).not.toContainText('discard me');
+  await expect(page.locator('.transcript')).not.toContainText('original');
+  await expect(message).toHaveValue('separate unsent draft');
+});
+
+test('a running turn accepts a queue on mobile, Stop pauses it and Resume sends it once', async ({ page }) => {
+  await login(page);
+  const [project] = await (await page.request.get('/api/projects')).json();
+  const response = await page.request.post('/api/sessions', {
+    data: { projectId: project.id, provider: 'claude', prompt: 'wait' },
+  });
+  const { id } = await response.json();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`/#/sessions/${id}`);
+  const queue = page.getByRole('region', { name: 'Queued messages' });
+  const stop = page.getByRole('button', { name: 'Stop', exact: true });
+  await expect(stop).toBeVisible();
+  const text = 'Check this file ' + 'x'.repeat(90);
+  await page.getByLabel('Message', { exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Queue', exact: true }).click();
+  await expect(queue).toContainText(text);
+  await expect(stop).toBeVisible();
+  await expect(page.locator('.session-header')).toContainText('Running');
+  await page.screenshot({ path: 'test-results/queue-mobile.png', animations: 'disabled' });
+  await expect(page.locator('.message-user')).toHaveCount(1);
+  await stop.click();
+  await expect(queue).toContainText('Queue paused');
+  await page.reload();
+  await expect(page.locator('.session-header')).toContainText('Cancelled');
+  await expect(queue).toContainText(text);
+  await expect(page.locator('.message-user')).toHaveCount(1);
+  await queue.getByRole('button', { name: 'Edit queued message' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Queued message').fill('discard edit');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(queue).toContainText(text);
+  expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await queue.getByRole('button', { name: 'Resume queue' }).click();
+  await expect(page.locator('.message-assistant')).toContainText('Reply: ' + text);
+  await expect(page.locator('.message-user')).toHaveCount(2);
+  await expect(queue).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+});
+
+test('queue changes sync across tabs and a late edit cannot overwrite a sent message', async ({ page }) => {
+  await login(page);
+  const [project] = await (await page.request.get('/api/projects')).json();
+  const response = await page.request.post('/api/sessions', {
+    data: { projectId: project.id, provider: 'claude', prompt: 'question' },
+  });
+  const { id } = await response.json();
+  await page.goto(`/#/sessions/${id}`);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole('region', { name: 'Agent questions' })).toBeVisible();
+  await page.getByLabel('Message', { exact: true }).fill('saved message');
+  await page.getByRole('button', { name: 'Queue', exact: true }).click();
+  await other.getByRole('button', { name: 'Edit queued message' }).click();
+  const dialog = other.getByRole('dialog');
+  const editor = dialog.getByLabel('Queued message');
+  await editor.fill('still editing');
+  await page.getByRole('radio', { name: 'Blue' }).check();
+  const answer = page.waitForResponse(`**/api/sessions/${id}/input`);
+  await page.getByRole('button', { name: 'Submit answers' }).click();
+  expect((await answer).ok()).toBeTruthy();
+  await page.close();
+  await expect(dialog.getByRole('alert')).toContainText('left the queue');
+  await expect(editor).toHaveValue('still editing');
+  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(other.locator('.message-assistant').last()).toContainText('Reply: saved message');
+  await expect(other.locator('.message-user')).toHaveCount(2);
+});
+
 test('response details stay between the right messages through approval, follow-up and reload', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: 'New session' }).first().click();
+  const permissions = page.getByLabel('Permissions', { exact: true });
+  await expect(permissions).toHaveValue('bypass');
+  await permissions.selectOption('default');
   await page.getByLabel('Your prompt', { exact: true }).fill('Run a search and ask permission');
   await page.getByRole('button', { name: 'Create session', exact: true }).click();
 
@@ -57,6 +184,7 @@ test('response details stay between the right messages through approval, follow-
   const searchBar = bars.nth(1);
   const search = page.getByText('Web search', { exact: true });
   await expect(approval).toBeVisible();
+  await expect(page.locator('.composer-footer')).toContainText('Approval required');
   await expect(rows).toContainText([
     'Run a search and ask permission', 'Response details', 'I’ll check the documentation.', 'Response details',
   ]);

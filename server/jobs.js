@@ -75,7 +75,7 @@ export class JobManager {
     let change;
     try {
       if (job.kind === 'agent') {
-        const session = this.sessions.create({ ...job, title: `${job.name} · ${new Date().toLocaleString()}` });
+        const session = this.sessions.create({ ...job, permissionMode: job.permissionMode ?? 'default', title: `${job.name} · ${new Date().toLocaleString()}` });
         this.store.patch('runs', run.id, { sessionId: session.id });
         control.stop = status => this.sessions.stop(session.id, status);
         change = ({ entity, id }) => {

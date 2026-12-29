@@ -38,6 +38,14 @@ Screenshots and traces are saved under ignored `test-results/`; traces are retai
 
 The final automated command output is retained in [VALIDATION.md](VALIDATION.md). A separate browser login to the actual systemd-hosted instance also passed and displayed both real provider catalogs and quotas; its local screenshot is `test-results/host-dashboard.png`.
 
+## Session permissions and queued follow-ups
+
+On **2026-12-28**, an isolated copy passed all 55 Node tests with `npm test`, built with `npm run build`, and passed all 10 Chromium scenarios with `npm run test:e2e`. The temporary browser configuration used port **3101** and separate data. These checks used controlled providers and did not start live Claude or Codex turns.
+
+- Both providers defaulted to bypass for fresh sessions. Explicit approval mode and the scheduled job default were preserved.
+- API tests verified ordering after provider completion, reuse of the saved conversation ID, attachment ownership, stale edits, cancellation, failure, restart recovery, and queue removal on session deletion. A simulated transcript write failure rolled back the queue removal. A scheduled job's output excluded its follow-up.
+- Chromium verified queueing by keyboard and button, editing with an attachment, deletion, a separate unsent draft, and delivery after answering a question. Two tabs saw the same queue and the editor preserved unsaved text after dispatch. At 320 pixels wide, Stop and Resume queue worked across reload with no horizontal page overflow.
+
 ## Session deletion
 
 On **2026-12-28**, an isolated copy passed all 49 Node tests with `npm test`, built with `npm run build`, and passed all seven browser scenarios with `npm run test:e2e`. The temporary Playwright configuration used port **3101**, separate data, and controlled providers.

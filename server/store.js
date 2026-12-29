@@ -3,7 +3,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 
-const tables = new Set(['projects', 'sessions', 'jobs', 'runs', 'attachments', 'preferences', 'revoked_tokens']);
+const tables = new Set(['projects', 'sessions', 'queues', 'jobs', 'runs', 'attachments', 'preferences', 'revoked_tokens']);
 export const now = () => new Date().toISOString();
 
 export class Store extends EventEmitter {
@@ -23,6 +23,26 @@ export class Store extends EventEmitter {
       PRAGMA user_version=1;`);
   }
   check(kind) { if (!tables.has(kind)) throw new Error('Unknown record kind'); }
+  // Synchronous writes only. Observers can read the entire change once it commits.
+  transaction(write) {
+    const changes = [];
+    this.db.exec('BEGIN IMMEDIATE');
+    this.pendingChanges = changes;
+    try {
+      write();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    } finally {
+      this.pendingChanges = null;
+    }
+    for (const change of changes) this.emit('change', change);
+  }
+  changed(change) {
+    if (this.pendingChanges) this.pendingChanges.push(change);
+    else this.emit('change', change);
+  }
   get(kind, id) {
     this.check(kind);
     const row = this.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind, id);
@@ -35,7 +55,7 @@ export class Store extends EventEmitter {
   put(kind, item) {
     this.check(kind);
     this.db.prepare('INSERT INTO records(kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind, item.id, JSON.stringify(item));
-    this.emit('change', { entity: kind === 'preferences' ? 'preferences' : kind.slice(0, -1), id: item.id });
+    this.changed({ entity: kind === 'preferences' ? 'preferences' : kind.slice(0, -1), id: item.id });
     return item;
   }
   patch(kind, id, patch) {
@@ -47,33 +67,27 @@ export class Store extends EventEmitter {
     this.check(kind);
     if (kind === 'sessions') return this.deleteSession(id);
     this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind, id);
-    this.emit('change', { entity: kind.slice(0, -1), id, deleted: true });
+    this.changed({ entity: kind.slice(0, -1), id, deleted: true });
   }
   deleteSession(id) {
     // Only remove Orion records. Keep uploaded files and completed job output.
-    let attachments, runs;
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      attachments = this.db.prepare(`DELETE FROM records
+    this.transaction(() => {
+      const attachments = this.db.prepare(`DELETE FROM records
         WHERE kind='attachments' AND json_extract(data,'$.sessionId')=? RETURNING id`).all(id);
-      runs = this.db.prepare(`UPDATE records SET data=json_set(data,'$.sessionId',NULL)
+      const runs = this.db.prepare(`UPDATE records SET data=json_set(data,'$.sessionId',NULL)
         WHERE kind='runs' AND json_extract(data,'$.sessionId')=? RETURNING id`).all(id);
       this.db.prepare('DELETE FROM events WHERE session_id=?').run(id);
-      this.db.prepare("DELETE FROM records WHERE kind='sessions' AND id=?").run(id);
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
-    for (const attachment of attachments) this.emit('change', { entity: 'attachment', id: attachment.id, deleted: true });
-    for (const run of runs) this.emit('change', { entity: 'run', id: run.id });
-    this.emit('change', { entity: 'session', id, deleted: true });
+      this.db.prepare("DELETE FROM records WHERE kind IN ('sessions','queues') AND id=?").run(id);
+      for (const attachment of attachments) this.changed({ entity: 'attachment', id: attachment.id, deleted: true });
+      for (const run of runs) this.changed({ entity: 'run', id: run.id });
+      this.changed({ entity: 'session', id, deleted: true });
+    });
   }
   event(sessionId, type, data) {
     const createdAt = now();
     const result = this.db.prepare('INSERT INTO events(session_id,type,data,created_at) VALUES (?,?,?,?)').run(sessionId, type, JSON.stringify(data), createdAt);
     const event = { id: Number(result.lastInsertRowid), sessionId, type, data, createdAt };
-    this.emit('change', { entity: 'event', id: event.id, sessionId });
+    this.changed({ entity: 'event', id: event.id, sessionId });
     return event;
   }
   events(sessionId, after = 0, limit = 500) {

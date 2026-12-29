@@ -18,6 +18,7 @@ const mode = z.enum(['default', 'bypass']);
 const selection = { model: short.optional(), effort: z.string().max(40).optional(), permissionMode: mode.optional() };
 const sessionInput = z.object({ projectId: id, title: z.string().trim().max(160).optional(), provider: short.min(1), ...selection, prompt: z.string().max(200000).optional(), attachmentIds: z.array(id).max(10).optional() }).strict();
 const messageInput = z.object({ text: z.string().max(200000), attachmentIds: z.array(id).max(10).default([]) }).strict().refine(v => v.text.trim() || v.attachmentIds.length, 'Message or attachments required');
+const queuedEdit = messageInput.safeExtend({ revision: z.number().int().positive() });
 const jobInput = z.object({ name: z.string().trim().min(1).max(160), projectId: id, kind: z.enum(['program', 'agent']), cron: z.string().min(1).max(120), timezone: z.string().min(1).max(80).default('UTC'), enabled: z.boolean().default(true), command: z.array(z.string().max(32000)).max(100).optional(), prompt: z.string().max(200000).optional(), provider: short.optional(), ...selection, timeoutSeconds: z.number().int().min(5).max(604800).default(3600) }).strict();
 const jobPatchInput = jobInput.partial().extend({ timezone: z.string().min(1).max(80).optional(), enabled: z.boolean().optional(), timeoutSeconds: z.number().int().min(5).max(604800).optional() });
 const parse = (schema, value) => {
@@ -131,12 +132,13 @@ async function createAppInternal({ config, providers, store: suppliedStore, sche
     if (input.prompt?.trim()) sessions.start(session.id, input.prompt);
     res.status(201).json(store.get('sessions', session.id));
   });
-  app.get('/api/sessions/:id', (req, res) => res.json(get('sessions', req.params.id)));
+  app.get('/api/sessions/:id', (req, res) => res.json(sessions.detail(req.params.id)));
   app.patch('/api/sessions/:id', (req, res) => {
     get('sessions', req.params.id);
     const input = parse(z.object({ title: z.string().trim().min(1).max(160).optional(), ...selection }).strict(), req.body);
     if (sessions.active.has(req.params.id) && Object.keys(input).some(k => k !== 'title')) fail(409, 'Stop the session before changing model, effort, or permissions');
-    res.json(store.patch('sessions', req.params.id, input));
+    store.patch('sessions', req.params.id, input);
+    res.json(sessions.detail(req.params.id));
   });
   app.delete('/api/sessions/:id', (req, res) => {
     const session = get('sessions', req.params.id);
@@ -154,6 +156,20 @@ async function createAppInternal({ config, providers, store: suppliedStore, sche
   app.post('/api/sessions/:id/messages', (req, res) => {
     const input = parse(messageInput, req.body);
     sessions.start(req.params.id, input.text, input.attachmentIds);
+    res.status(202).json({ accepted: true });
+  });
+  app.post('/api/sessions/:id/queue', (req, res) => {
+    res.status(201).json(sessions.enqueue(req.params.id, parse(messageInput, req.body)));
+  });
+  app.patch('/api/sessions/:id/queue/:messageId', (req, res) => {
+    res.json(sessions.editQueued(req.params.id, req.params.messageId, parse(queuedEdit, req.body)));
+  });
+  app.delete('/api/sessions/:id/queue/:messageId', (req, res) => {
+    sessions.deleteQueued(req.params.id, req.params.messageId);
+    res.json({ ok: true });
+  });
+  app.post('/api/sessions/:id/queue/:messageId/resume', (req, res) => {
+    sessions.resumeQueue(req.params.id, req.params.messageId);
     res.status(202).json({ accepted: true });
   });
   app.post('/api/sessions/:id/input', (req, res) => {
@@ -247,6 +263,7 @@ async function createAppInternal({ config, providers, store: suppliedStore, sche
   });
   if (scheduler) jobs.startScheduler();
   const close = async () => {
+    sessions.closing = true;
     clearInterval(providerTimer);
     for (const client of clients) client.end();
     await jobs.close(); await sessions.close();

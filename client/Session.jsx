@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Copy, FileText, Folder, GitBranch, Globe, Loader2, MessageSquare, Paperclip, Pencil, Plus, Settings2, Shield, Square, Terminal, User, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, Code2, Copy, FileText, Folder, GitBranch, Globe, ListOrdered, ListPlus, Loader2, MessageSquare, Paperclip, Pencil, Play, Plus, Settings2, Shield, Square, Terminal, Trash2, User, X } from 'lucide-react';
 import { activeStatuses, api, formatBytes, formatDate, navigate } from './api.js';
 import { Button, Empty, ErrorNotice, Field, IconButton, Loading, Modal, ModelControls, ProviderIcon, Status } from './ui.jsx';
 import { DeleteSessionButton, useWorkspace } from './App.jsx';
@@ -14,7 +14,7 @@ export function NewSessionDialog({ projectId, onClose }) {
   const { providers, projects, refresh, notify, openProject } = useWorkspace();
   const provider = providers.find(p => p.installed) || providers[0];
   const model = provider?.models?.find(m => m.isDefault) || provider?.models?.[0];
-  const [form, setForm] = useState({ projectId: projectId || projects[0]?.id || '', title: '', provider: provider?.id || '', model: model?.id || '', effort: model?.defaultEffort || '', permissionMode: 'default', prompt: '' });
+  const [form, setForm] = useState({ projectId: projectId || projects[0]?.id || '', title: '', provider: provider?.id || '', model: model?.id || '', effort: model?.defaultEffort || '', permissionMode: 'bypass', prompt: '' });
   const [files, setFiles] = useState([]); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   async function submit(event) {
     event.preventDefault(); setBusy(true); setError(''); let session;
@@ -36,7 +36,7 @@ export function NewSessionDialog({ projectId, onClose }) {
 }
 
 export default function SessionPage({ id }) {
-  const { version, refresh, projects, providers, notify } = useWorkspace();
+  const { version, refresh, projects, providers } = useWorkspace();
   const [session, setSession] = useState(null); const [events, setEvents] = useState([]); const [error, setError] = useState('');
   const [loading, setLoading] = useState(true); const [controls, setControls] = useState(false); const [editTitle, setEditTitle] = useState(false); const [title, setTitle] = useState(''); const [busy, setBusy] = useState(false);
   const lastId = useRef(0); const scrollRef = useRef(null); const nearBottom = useRef(true); const fetchSessionRef = useRef(null);
@@ -64,7 +64,7 @@ export default function SessionPage({ id }) {
     return () => { ignore = true; fetchSessionRef.current = null; };
   }, [id]);
   useEffect(() => { fetchSessionRef.current?.(); }, [version]);
-  useEffect(() => { if (nearBottom.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [events, session?.pendingInput]);
+  useEffect(() => { if (nearBottom.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [events, session?.pendingInput, session?.queuedMessages?.length]);
   const transcript = useMemo(() => buildTranscript(events), [events]);
   const latestGroup = transcript.findLast(row => row.type === 'details');
   async function saveSettings(value) { try { setError(''); const updated = await api(`/sessions/${id}`, { method: 'PATCH', body: { model: value.model, effort: value.effort, permissionMode: value.permissionMode } }); setSession(updated); refresh(); } catch (e) { setError(e.message); } }
@@ -86,7 +86,10 @@ export default function SessionPage({ id }) {
       {session.pendingInput && <InputCard key={session.pendingInput.id} sessionId={id} request={session.pendingInput} onDone={refresh} />}
       {session.status === 'interrupted' && <div className="inline-info">This turn was interrupted. Send a message to continue the conversation.</div>}
     </div></div>
-    <div className="composer-area"><Composer id={id} disabled={isActive} status={session.status} onSent={() => { nearBottom.current = true; refresh(); }} onStop={stop} stopping={busy} /><div className="composer-footer"><span><Shield size={11} />{session.permissionMode === 'bypass' ? 'Approvals bypassed' : 'Approval required for protected actions'}</span><span>Runs in your project folder</span></div></div>
+    <div className="composer-area">
+      <MessageQueue session={session} onChange={refresh} />
+      <Composer id={id} status={session.status} onSent={() => { nearBottom.current = true; refresh(); }} onStop={stop} stopping={busy} />
+      <div className="composer-footer"><span><Shield size={11} />{session.permissionMode === 'bypass' ? 'Approvals bypassed' : 'Approval required for protected actions'}</span><span>Runs in your project folder</span></div></div>
   </div>;
 }
 
@@ -164,12 +167,123 @@ function EventDetails({ event }) {
   </details>;
 }
 
-function Composer({ id, disabled, status, onSent, onStop, stopping }) {
-  const [text, setText] = useState(() => readDraft(id)); const [attachments, setAttachments] = useState([]); const [uploading, setUploading] = useState(false); const [sending, setSending] = useState(false); const [error, setError] = useState(''); const input = useRef(null);
-  useEffect(() => { try { localStorage.setItem(draftKey(id), text); } catch {} }, [id, text]);
-  async function upload(files) { if (!files.length) return; setUploading(true); setError(''); try { const body = new FormData(); Array.from(files).forEach(file => body.append('files', file)); const result = await api(`/sessions/${id}/attachments`, { method: 'POST', body }); setAttachments(old => [...old, ...result]); } catch (e) { setError(e.message); } finally { setUploading(false); } }
-  async function send(event) { event?.preventDefault(); if ((!text.trim() && !attachments.length) || disabled || sending || uploading) return; setSending(true); setError(''); try { await api(`/sessions/${id}/messages`, { method: 'POST', body: { text, attachmentIds: attachments.map(a => a.id) } }); setText(''); setAttachments([]); onSent(); } catch (e) { setError(e.message); } finally { setSending(false); } }
-  return <><ErrorNotice message={error} /><form className={`composer ${disabled ? 'composer-busy' : ''}`} onSubmit={send} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!disabled) upload(event.dataTransfer.files); }}><textarea aria-label="Message" placeholder={status === 'needs_input' ? 'Your agent needs an answer above…' : disabled ? 'Your agent is working. You can draft the next message here…' : 'Ask a question or describe your next task…'} value={text} onChange={e => setText(e.target.value)} rows={2} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e); }} />{attachments.length > 0 && <div className="attachment-chips">{attachments.map(file => <span key={file.id}><FileText size={13} />{file.name}<button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachments(attachments.filter(a => a.id !== file.id))}><X size={12} /></button></span>)}</div>}<div className="composer-actions"><div><input ref={input} className="visually-hidden" type="file" multiple aria-label="Attach files" onChange={e => { upload(e.target.files); e.target.value = ''; }} /><IconButton type="button" label="Attach files" icon={uploading ? Loader2 : Paperclip} disabled={disabled || uploading} onClick={() => input.current.click()} /><span>{uploading ? 'Uploading…' : 'Ctrl / ⌘ + Enter to send'}</span></div>{disabled ? <Button type="button" icon={Square} busy={stopping} onClick={onStop}>Stop</Button> : <Button type="submit" variant="primary" icon={ArrowUp} busy={sending} disabled={uploading || (!text.trim() && !attachments.length)}>Send</Button>}</div></form></>;
+function MessageQueue({ session, onChange }) {
+  const { id, queuedMessages = [], queuePaused } = session;
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = queuedMessages.find(message => message.id === editing?.id);
+
+  async function update(messageId, resume = false) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/sessions/${id}/queue/${messageId}${resume ? '/resume' : ''}`, { method: resume ? 'POST' : 'DELETE' });
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); onChange(); }
+  }
+
+  return <>
+    <ErrorNotice message={error} />
+    {queuedMessages.length > 0 && <section className="message-queue" aria-label="Queued messages">
+      <div className="queue-heading">
+        <h2><ListOrdered size={16} />{queuePaused ? 'Queue paused' : 'Queued'} ({queuedMessages.length})</h2>
+        {queuePaused
+          ? <Button icon={Play} disabled={busy} onClick={() => update(queuedMessages[0].id, true)}>Resume queue</Button>
+          : <span>Sends in order after this turn</span>}
+      </div>
+      <ol>
+        {queuedMessages.map(message => <li key={message.id}>
+          <div className="queue-message">
+            {message.text && <p>{message.text}</p>}
+            {message.attachments.map(file => <a key={file.id} href={`/api/attachments/${file.id}`}><Paperclip size={12} />{file.name}</a>)}
+          </div>
+          <IconButton icon={Pencil} label="Edit queued message" disabled={busy} onClick={() => { setError(''); setEditing(message); }} />
+          <IconButton icon={Trash2} label="Delete queued message" disabled={busy} onClick={() => update(message.id)} />
+        </li>)}
+      </ol>
+    </section>}
+    {editing && <Modal title="Edit queued message" description={queuePaused || !current ? undefined : 'Delivery continues while you edit. Save before the message sends.'} onClose={() => setEditing(null)} wide>
+      <Composer id={id} editing={editing} stale={current?.revision !== editing.revision}
+        onCancel={() => setEditing(null)} onSent={() => { setEditing(null); onChange(); }} />
+    </Modal>}
+  </>;
+}
+
+function Composer({ id, status, onSent, onStop, stopping, editing, stale, onCancel }) {
+  const [text, setText] = useState(() => editing?.text ?? readDraft(id));
+  const [attachments, setAttachments] = useState(editing?.attachments || []);
+  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef(null);
+  const queue = activeStatuses.includes(status);
+  const action = editing ? 'Save changes' : queue ? 'Queue' : 'Send';
+  const disabled = uploading || sending || stopping || stale;
+  const canSubmit = !disabled && (text.trim() || attachments.length);
+  useEffect(() => {
+    if (!editing) try { localStorage.setItem(draftKey(id), text); } catch {}
+  }, [id, text, editing]);
+
+  async function upload(files) {
+    if (!files.length || disabled) return;
+    setUploading(true);
+    setError('');
+    try {
+      const body = new FormData();
+      Array.from(files).forEach(file => body.append('files', file));
+      const result = await api(`/sessions/${id}/attachments`, { method: 'POST', body });
+      setAttachments(old => [...old, ...result]);
+    } catch (e) { setError(e.message); }
+    finally { setUploading(false); }
+  }
+
+  async function send(event) {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setSending(true);
+    setError('');
+    try {
+      const path = editing ? `queue/${editing.id}` : queue ? 'queue' : 'messages';
+      const body = { text, attachmentIds: attachments.map(a => a.id), revision: editing?.revision };
+      await api(`/sessions/${id}/${path}`, { method: editing ? 'PATCH' : 'POST', body });
+      setText('');
+      setAttachments([]);
+      onSent();
+    } catch (e) { setError(e.message); }
+    finally { setSending(false); }
+  }
+
+  const placeholder = status === 'needs_input' ? 'Answer above, or queue a follow-up for later…'
+    : queue ? 'Queue a follow-up for when your agent finishes…' : 'Ask a question or describe your next task…';
+  return <>
+    <ErrorNotice message={stale ? 'This message changed or left the queue. Copy any unsaved edits before closing.' : error} />
+    <form className="composer" onSubmit={send} onDragOver={event => event.preventDefault()}
+      onDrop={event => { event.preventDefault(); upload(event.dataTransfer.files); }}>
+      <textarea aria-label={editing ? 'Queued message' : 'Message'} autoFocus={!!editing} placeholder={placeholder}
+        value={text} readOnly={sending} onChange={e => setText(e.target.value)} rows={editing ? 5 : 2}
+        onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e); }} />
+      {attachments.length > 0 && <div className="attachment-chips">
+        {attachments.map(file => <span key={file.id}><FileText size={13} />{file.name}
+          <button type="button" disabled={disabled} aria-label={`Remove ${file.name}`}
+            onClick={() => setAttachments(attachments.filter(a => a.id !== file.id))}><X size={12} /></button>
+        </span>)}
+      </div>}
+      <div className="composer-actions">
+        <div>
+          <input ref={input} className="visually-hidden" type="file" multiple disabled={disabled} aria-label="Attach files"
+            onChange={e => { upload(e.target.files); e.target.value = ''; }} />
+          <IconButton label="Attach files" icon={uploading ? Loader2 : Paperclip} disabled={disabled} onClick={() => input.current.click()} />
+          <span>{uploading ? 'Uploading…' : `Ctrl / ⌘ + Enter to ${action.toLowerCase()}`}</span>
+        </div>
+        <div>
+          {queue && <Button icon={Square} busy={stopping} onClick={onStop}>Stop</Button>}
+          {editing && <Button onClick={onCancel}>Cancel</Button>}
+          <Button type="submit" variant="primary" icon={editing ? Check : queue ? ListPlus : ArrowUp} busy={sending} disabled={!canSubmit}>{action}</Button>
+        </div>
+      </div>
+    </form>
+  </>;
 }
 
 function InputCard({ sessionId, request, onDone }) {

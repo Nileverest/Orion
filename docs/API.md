@@ -21,9 +21,17 @@ curl http://127.0.0.1:3101/api/sessions \
   -d '{"projectId":"PROJECT_UUID","provider":"codex","permissionMode":"bypass","prompt":"Summarize this project."}'
 ```
 
-Choose `model` and `effort` from the provider response; omitted fields use provider defaults. `permissionMode` is `default` or `bypass`. Bypass authorizes host tools without interactive approvals. Each session retains its own provider resume ID and transcript. Orion never enumerates sessions created elsewhere.
+Choose `model` and `effort` from the provider response. Omitted fields use provider defaults. New sessions use `permissionMode: "bypass"` when omitted, authorizing host tools without interactive approvals. Pass `"default"` to ask for approval. Scheduled agent jobs still ask for approval when the mode is omitted. Each session retains its own provider resume ID and transcript. Orion never enumerates sessions created elsewhere.
 
 `POST /sessions/:id/messages` accepts `{text,attachmentIds?}` and returns 202 immediately. The process continues after the request/browser disconnects. Poll `GET /sessions/:id` for `running`, `needs_input`, `finished`, `failed`, `cancelled`, or `interrupted`. `POST /sessions/:id/stop` cancels the active turn. A new message resumes the provider conversation; a model/effort/permission change while idle applies to the next turn.
+
+## Queue follow-ups
+
+While the session is `running` or `needs_input`, send `{text,attachmentIds?}` to `POST /sessions/:id/queue`. The response contains the queued message and HTTP 201. Plain `POST /sessions/:id/messages` still returns 409 during a turn. Queuing a message leaves any pending question or approval open.
+
+`GET /sessions/:id` returns `queuedMessages` in delivery order and `queuePaused`. To edit a pending message, send its current `revision`, replacement `text`, and all desired `attachmentIds` to `PATCH /sessions/:id/queue/:messageId`. Omitted attachment IDs clear the attachments. Remove a message with `DELETE /sessions/:id/queue/:messageId`. If the message has already left the queue or the edit revision is stale, refetch after HTTP 409.
+
+Orion starts one follow-up after each successful turn, even if the browser closes. Each prompt enters the transcript when it starts. Stopping a turn, provider failure, or interruption pauses the remaining queue. Review its contents and call `POST /sessions/:id/queue/:messageId/resume` with the first queued ID to continue. If another turn is in progress, delivery waits for it to finish successfully.
 
 ## Streaming and replay
 
@@ -91,6 +99,7 @@ Provider information is cached for five minutes and refreshed automatically ever
 | Overview | `GET /dashboard`, `GET /events`, `GET /openapi.json` |
 | Projects | `GET/POST /projects`, `DELETE /projects/:id`, `GET /projects/:id/files`, `GET /projects/:id/file` |
 | Sessions | `GET/POST /sessions`, `GET/PATCH/DELETE /sessions/:id`, `GET /sessions/:id/events`, `POST /sessions/:id/messages`, `POST /sessions/:id/input`, `POST /sessions/:id/stop` |
+| Message queue | `POST /sessions/:id/queue`, `PATCH/DELETE /sessions/:id/queue/:messageId`, `POST /sessions/:id/queue/:messageId/resume` |
 | Attachments | `POST /sessions/:id/attachments`, `GET /attachments/:id` |
 | Providers | `GET /providers`, `POST /providers/refresh`, `GET /providers/:id/models`, `POST /providers/:id/update` |
 | Jobs | `GET/POST /jobs`, `PATCH/DELETE /jobs/:id`, `POST /jobs/:id/run`, `GET /jobs/:id/runs`, `GET /runs/:id`, `POST /runs/:id/stop` |

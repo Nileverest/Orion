@@ -107,7 +107,7 @@ export default function App() {
     {dialog?.kind === 'project' && <NewProjectDialog onClose={() => setDialog(null)} />}
     {dialog?.kind === 'delete-session' && <ConfirmDialog
       title={`Delete “${dialog.session.title || 'Untitled session'}”?`}
-      description="This permanently removes the conversation and attachment records from Orion. Code changes, generated files, and uploads stay on disk."
+      description="This permanently removes the conversation, queued messages, and attachment records from Orion. Code changes, generated files, and uploads stay on disk."
       label="Delete session"
       onClose={() => setDialog(null)}
       onConfirm={async () => {

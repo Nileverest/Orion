@@ -46,6 +46,10 @@ stateDiagram-v2
 
 `SessionManager.start` reserves the session synchronously before launching asynchronous provider work. Another turn on the same session returns 409. Each adapter receives an AbortSignal and callbacks for persisted events, input requests, and its provider resume ID. Input requests stay in durable session state and are routed to their live promise by request ID. Provider adapters serialize simultaneous prompts. Deletion holds a mutation guard through asynchronous attachment cleanup, preventing a new turn or upload from losing its owning session.
 
+The queue endpoint accepts follow-ups while a turn is active, including when it needs input. SQLite stores the ordered queue separately from the transcript and session lists. Edits check the message revision. After a successful provider return, the manager reads the latest queue and starts the next turn with the saved provider session ID. Removing the message from the queue, setting the session to running and recording the prompt and status events commit together before browser notification. A job reports only its own turn.
+
+Automatic delivery belongs to the active turn. Cancellation, failure or restart leaves the remaining messages paused. A separate manual turn does not reactivate a paused queue. Resuming requires the current first message ID.
+
 The browser only observes execution. HTTP/SSE disconnects do not abort providers. On reconnect it refetches the session and replays event pages after its last durable ID. SSE carries invalidations, not the only copy of data. Two browsers see the same pending question; once one answers it, duplicate answers are rejected.
 
 Shutdown cancels owned work, marks it interrupted, and closes provider processes. On restart, stale running/waiting records are marked interrupted and their old pending questions cleared. Conversations remain resumable; in-progress side effects are not automatically retried.

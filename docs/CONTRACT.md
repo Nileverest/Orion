@@ -8,12 +8,16 @@ ESM JavaScript, Node 24, Express 5, SQLite via node:sqlite; React/Vite client. R
 - GET /dashboard -> `{counts:{running,needs_input,finished,failed,idle,interrupted,cancelled},sessions:Session[],providers:Provider[],jobs:Job[],recentRuns:Run[]}`.
 - GET /projects -> Project[]; POST `{name,path}` -> Project; DELETE /projects/:id (requires removal of all linked sessions and job definitions first; never deletes host project files).
 - GET /projects/:id/files?path=&cursor=&limit=200 -> `{path,entries:[{name,path,type,size}],nextCursor}`. Lazy, paginated, no total entry cap. GET /projects/:id/file?path= -> `{path,content,truncated}` text preview.
-- GET /sessions?projectId= -> Session[]; POST /sessions `{projectId,title?,provider,model?,effort?,permissionMode:'default'|'bypass',prompt?,attachmentIds?}` -> Session. GET /sessions/:id -> Session; PATCH /sessions/:id `{title?,model?,effort?,permissionMode?}` (model etc idle only).
-- DELETE /sessions/:id -> `{ok:true}` for inactive sessions without active uploads or job runs. Deletes the session, events and attachment records, clears completed run links and leaves all files on disk.
+- GET /sessions?projectId= -> Session[]. POST /sessions `{projectId,title?,provider,model?,effort?,permissionMode?:'default'|'bypass',prompt?,attachmentIds?}` -> Session. Omitted permission mode selects `bypass` for new sessions. Scheduled agent jobs retain `default` when omitted.
+- GET /sessions/:id and PATCH /sessions/:id `{title?,model?,effort?,permissionMode?}` return Session plus `{queuedMessages:QueuedMessage[],queuePaused:boolean}`. Only title may change during a turn.
+- DELETE /sessions/:id -> `{ok:true}` for inactive sessions without active uploads or job runs. Deletes the session, queue, events and attachment records, clears completed run links and leaves all files on disk.
 - GET /sessions/:id/events?after=0&limit=500 -> Event[]; POST /sessions/:id/messages `{text,attachmentIds?:[]}` -> `{accepted:true}` (409 if busy).
+- POST /sessions/:id/queue `{text,attachmentIds?:[]}` -> QueuedMessage (201 during an active turn, otherwise 409). A successful turn starts the next queued message in submission order. Cancellation, failure, and interruption pause the queue.
+- PATCH /sessions/:id/queue/:messageId `{text,attachmentIds?:[],revision}` -> QueuedMessage with replaced contents and incremented revision. DELETE /sessions/:id/queue/:messageId -> `{ok:true}`. A stale edit or missing queue entry returns 409.
+- POST /sessions/:id/queue/:messageId/resume -> `{accepted:true}` (202). Requires the first pending message ID. Starts delivery immediately if idle or after the current turn succeeds.
 - POST /sessions/:id/input `{requestId,answers?:{[questionId]:string|string[]},decision?:'allow'|'deny',text?:string}` -> `{accepted:true}`. POST /sessions/:id/stop.
 - POST /sessions/:id/attachments multipart `files` -> Attachment[]; GET /attachments/:id -> download.
-- GET /events -> SSE `event: change`, data `{entity:'session'|'event'|'job'|'run'|'provider'|'project',id,...}`; clients refetch durable state on reconnect. Periodic heartbeat. Notifications are invalidations, transcript replay via events REST.
+- GET /events -> SSE `event: change`, data `{entity:'session'|'queue'|'event'|'job'|'run'|'provider'|'project',id,...}`. Queue changes use the session ID. Clients refetch durable state on reconnect. Periodic heartbeat. Notifications are invalidations, transcript replay via events REST.
 - GET /providers -> Provider[]; POST /providers/refresh -> Provider[]; GET /providers/:id/models -> Model[]; POST /providers/:id/update -> `{...}` (explicit user click; fails if provider busy; config must allow updates).
 - GET /jobs -> Job[]; POST /jobs; PATCH /jobs/:id; DELETE /jobs/:id; POST /jobs/:id/run -> Run; GET /jobs/:id/runs -> Run[]; GET /runs/:id -> Run; POST /runs/:id/stop.
 - GET /preferences -> `{theme:'dark'|'light'|'system',sound:boolean}`; PATCH same.
@@ -22,6 +26,7 @@ ESM JavaScript, Node 24, Express 5, SQLite via node:sqlite; React/Vite client. R
 
 Project `{id,name,path,createdAt}`.
 Session `{id,projectId,title,provider,model,effort,permissionMode,status:'idle'|'running'|'needs_input'|'finished'|'failed'|'cancelled'|'interrupted',providerSessionId,createdAt,updatedAt,usage:{inputTokens,outputTokens,costUsd},pendingInput:null|InputRequest,error?:string}`.
+QueuedMessage `{id,text,attachments:Attachment[],createdAt,revision}`. Attachment paths are omitted. Revisions start at 1.
 Event `{id,sessionId,type:'message'|'delta'|'tool'|'activity'|'usage'|'input_request'|'input_response'|'status'|'error'|'provider',data,createdAt}`. message data `{role:'user'|'assistant',text,attachments?}`; delta `{text}`; tool/activity data `{name,status,text?,input?,output?,parentId?,...}`; input_request data InputRequest. Raw provider details go in provider events (collapsed UI).
 InputRequest `{id,kind:'question'|'permission',title,questions?:[{id,question,options:[{label,description?}],multiSelect?:boolean}],toolName?,input?}`.
 Attachment `{id,sessionId,name,mime,size,path}` (path is host-local absolute file for provider only, API can omit path).

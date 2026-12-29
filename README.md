@@ -32,7 +32,8 @@ Set `ORION_TEST_HOST=0.0.0.0` to try the test workspace from other LAN devices. 
 
 ## Workspace scope
 
-- Create projects and fresh Claude/Codex sessions. Read replies and answer questions or approval requests as they arrive.
+- Create projects and fresh Claude/Codex sessions. New sessions default to **Bypass approvals**, which allows the agent to run tools and change files without asking first. Choose **Ask for approval** to require approval for protected actions. Existing sessions and scheduled jobs keep their settings.
+- While the agent works, use **Queue** to send a follow-up after the current turn finishes. View, edit, or delete pending messages above the composer. Messages and attachments stay queued across reloads and send in order. A stopped, failed, or interrupted turn pauses delivery until you select **Resume queue**.
 - Expand **Response details** to inspect tool calls, web searches, provider events, and usage updates where they occurred in the conversation. Each group of consecutive events has its own bar, collapsed by default. The latest bar also shows the session total when available.
 - Resume only sessions created through Orion, using stored provider session identifiers.
 - Delete an inactive session from the project’s Sessions tab, Recent sessions, or the conversation header. Confirming removes the conversation and attachment records from Orion. Code, generated artifacts, and uploaded files stay on disk.
