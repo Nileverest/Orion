@@ -88,7 +88,7 @@ This leaves test data intact.
 
 ## Deliberate production cutover
 
-CloudCLI currently listens on `0.0.0.0:3001` as `cloudcli.service`. Keep it running while accepting Orion on 3101. Review [TESTING.md](TESTING.md), complete required live-provider acceptance, and privately back up configuration before changing production.
+The [compute server cutover](TESTING.md#compute-server-production-cutover) is complete. On hosts where `cloudcli.service` still owns port 3001, keep it running while accepting Orion on 3101. Review [TESTING.md](TESTING.md), complete required live-provider acceptance, and privately back up configuration before changing production.
 
 Set the intended production host in `.env`: `127.0.0.1` for a local reverse proxy, or `0.0.0.0` if the listener itself must be reachable on the network. Configure TLS and network access appropriately for the deployment. Set `ORION_SECURE_COOKIE=true` for HTTPS and restrict browser origins when exposing the service. Orion controls local files and provider processes with the privileges of its service user; keep access limited to trusted users.
 

@@ -4,15 +4,15 @@ Orion is a self-hosted workspace for Claude Code and Codex. It provides a respon
 
 This is a fresh implementation for an in-house workflow. The public CloudCLI README informed the feature comparison in [docs/CLOUDCLI-REVIEW.md](docs/CLOUDCLI-REVIEW.md); CloudCLI source code was not used. Orion starts with its own database and does not discover or import existing CLI conversations.
 
-## Start alongside CloudCLI
+## Start an isolated test instance
 
-Use Node.js 24 or newer. On Steven's host the existing CloudCLI service keeps port **3001**. Start Orion in test mode on **127.0.0.1:3101** with separate data:
+Use Node.js 24 or newer. On Steven's compute server, `orion.service` serves production on **127.0.0.1:3001**. Start Orion in test mode on **127.0.0.1:3101** with separate data:
 
 ```sh
 npm ci --include=dev
 npm run setup
 npm run build
-npm run start:test
+ORION_TEST_HOST=127.0.0.1 npm run start:test
 ```
 
 Open `http://127.0.0.1:3101`. Read the generated username and password privately from `.env`; setup does not print credentials. It also generates an API key and cookie secret, preserves existing values, and verifies private file permissions. If the checkout filesystem cannot enforce mode `0600`, setup stores the configuration under `~/.config/orion/env/` and makes `.env` a symlink to that private file. The provider paths default to `~/.local/bin/claude` and `~/.local/bin/codex`. Authenticate those tools as the same operating-system user before launching agent work.
@@ -28,7 +28,7 @@ systemctl --user status orion-test.service
 
 Production defaults to port 3001 and `~/.local/share/orion`; test mode uses `~/.local/share/orion-test`. Production installation refuses an occupied port. A deliberate CloudCLI cutover and rollback procedure are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
-Set `ORION_TEST_HOST=0.0.0.0` to try the test workspace from other LAN devices. Production binding is controlled separately by `ORION_HOST`. This host's validation instance listens at `http://192.168.0.111:3101`; incoming LAN access also needs a firewall allowance, as described in [OPERATIONS.md](docs/OPERATIONS.md#access-from-another-lan-device). CloudCLI remains on 3001.
+Set `ORION_TEST_HOST=0.0.0.0` to try the test workspace from other LAN devices. Production binding is controlled separately by `ORION_HOST`. Incoming LAN access may also need a [firewall allowance](docs/OPERATIONS.md#access-from-another-lan-device).
 
 ## Workspace scope
 

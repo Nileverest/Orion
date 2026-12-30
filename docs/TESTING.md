@@ -1,8 +1,18 @@
 # Testing and host acceptance
 
-Validated on **2026-12-27**, on Steven's Linux host with Node **24.13.1**, Claude Code **2.1.358**, Claude Agent SDK **0.3.358**, and Codex **0.180.0**. The current test service is **orion-test.service**, listening on **0.0.0.0:3101**, with host-self health verified at **http://192.168.0.111:3101**. Incoming laptop access was subsequently found blocked by UFW; it requires the LAN firewall allowance in [OPERATIONS.md](OPERATIONS.md#access-from-another-lan-device). Its database and uploads are separate from production under `~/.local/share/orion-test`. The Orion source folder is registered as a test project.
+## Compute server production cutover
 
-**CloudCLI remains enabled and running on 0.0.0.0:3001. No cutover or provider upgrade was performed.**
+On **2026-12-29**, the compute server switched from `cloudcli.service` to `orion.service` on **127.0.0.1:3001** with Node **24.14.1**. CloudCLI was inactive and disabled. Orion was active and enabled under the user manager's `default.target` with `Linger=yes`. The host was not rebooted.
+
+- All 55 Node tests and the production build passed. All 10 Playwright scenarios passed in a temporary copy using installed Chrome, controlled providers and port 3101. No live provider turns were run for this cutover.
+- Local and tunneled HTTPS health checks identified Orion in production mode. Both returned 401 for anonymous requests to `/api/projects`. Local API key authentication and browser sign-in reached the expected account and dashboard. Chrome rendered the HTTPS sign-in page.
+- The compute server playbook in `HostConfigurations/on_prem/compute_server` reported zero changes on preview and on both scoped and full applies. The service PID stayed the same.
+
+## Earlier test service acceptance
+
+Validated on **2026-12-27**, on Steven's Linux host with Node **24.13.1**, Claude Code **2.1.358**, Claude Agent SDK **0.3.358**, and Codex **0.180.0**. The test service was **orion-test.service**, listening on **0.0.0.0:3101**, with host-self health verified at **http://192.168.0.111:3101**. Incoming laptop access was subsequently found blocked by UFW; it requires the LAN firewall allowance in [OPERATIONS.md](OPERATIONS.md#access-from-another-lan-device). Its database and uploads are separate from production under `~/.local/share/orion-test`. The Orion source folder is registered as a test project.
+
+CloudCLI was enabled and running on `0.0.0.0:3001` during these checks. This acceptance run did not perform a cutover or provider upgrade.
 
 ## Reproduce the automated checks
 
